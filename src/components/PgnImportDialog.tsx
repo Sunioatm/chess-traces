@@ -1,11 +1,15 @@
 import { useState, type ChangeEvent, type FormEvent } from 'react'
+import type { PgnDirectoryHandle } from '../utils/pgnFolder'
+import { PgnFolderLibrary } from './PgnFolderLibrary'
 
 interface PgnImportDialogProps {
   onClose: () => void
   onImport: (pgn: string) => string | null
+  folder: PgnDirectoryHandle | null
+  onFolderChange: (folder: PgnDirectoryHandle | null) => void
 }
 
-export function PgnImportDialog({ onClose, onImport }: PgnImportDialogProps) {
+export function PgnImportDialog({ onClose, onImport, folder, onFolderChange }: PgnImportDialogProps) {
   const [pgn, setPgn] = useState('')
   const [error, setError] = useState('')
   const [filename, setFilename] = useState('')
@@ -57,6 +61,7 @@ export function PgnImportDialog({ onClose, onImport }: PgnImportDialogProps) {
             <span>Standard chess PGN</span>
           </div>
           {error && <p className="form-error" role="alert">{error}</p>}
+          <PgnFolderLibrary folder={folder} onFolderChange={onFolderChange} onImport={onImport} />
           <div className="dialog-actions">
             <button className="button button-quiet" type="button" onClick={onClose}>Cancel</button>
             <button className="button button-primary" type="submit"><UploadIcon /> Import game</button>

@@ -11,6 +11,7 @@ import { toSanVariation, type EngineAnalysis } from './engine/UciParser'
 import { StockfishService } from './engine/StockfishService'
 import { formatScore } from './engine/score'
 import { DEFAULT_SETTINGS, loadSavedState, saveSavedState, type ChessTracesSettings } from './utils/storage'
+import type { PgnDirectoryHandle } from './utils/pgnFolder'
 import './App.css'
 
 const SAMPLE_PGN = `[Event "Italian Game"]
@@ -45,6 +46,7 @@ function App() {
   const [engineStatus, setEngineStatus] = useState<EngineStatus>('starting')
   const [engineError, setEngineError] = useState('')
   const [importOpen, setImportOpen] = useState(false)
+  const [pgnFolder, setPgnFolder] = useState<PgnDirectoryHandle | null>(null)
   const [pendingPromotion, setPendingPromotion] = useState<{ from: string; to: string } | null>(null)
   const [isReviewing, setIsReviewing] = useState(false)
   const [reviewProgress, setReviewProgress] = useState({ complete: 0, total: 0 })
@@ -373,7 +375,14 @@ function App() {
         <footer className="page-footer"><span>ChessTraces</span><span>Take your time. Follow the line.</span><button type="button" onClick={() => updateSetting('darkMode', !settings.darkMode)}>{settings.darkMode ? 'Dark' : 'Light'} theme</button></footer>
       </main>
 
-      {importOpen && <PgnImportDialog onClose={() => setImportOpen(false)} onImport={importPgn} />}
+      {importOpen && (
+        <PgnImportDialog
+          onClose={() => setImportOpen(false)}
+          onImport={importPgn}
+          folder={pgnFolder}
+          onFolderChange={setPgnFolder}
+        />
+      )}
       {pendingPromotion && (
         <div className="modal-backdrop promotion-backdrop" role="presentation">
           <section className="promotion-dialog" role="dialog" aria-modal="true" aria-labelledby="promotion-title">

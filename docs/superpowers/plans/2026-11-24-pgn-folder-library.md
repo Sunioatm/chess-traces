@@ -1,0 +1,77 @@
+# Local PGN Folder Library Implementation Plan
+
+> **For agentic workers:** Use the executing-plans skill to implement each task with test-first steps and checkboxes.
+
+**Goal:** Show the `.pgn` files in a user-selected local folder in the Import PGN dialog and refresh the list while the dialog is open.
+
+**Architecture:** Use the browser directory picker for read-only access, keep the selected handle in app memory, and enumerate direct `.pgn` children. A small React library component owns permission, refresh, and selection state; selected files use the app's existing PGN import callback.
+
+**Tech Stack:** React 19, TypeScript, File System Access API, IndexedDB, Vitest, Testing Library.
+
+**Spec:** `docs/superpowers/specs/2026-11-24-pgn-folder-library-design.md`
+
+## Global Constraints
+
+- Use read-only folder access; never write, delete, or upload local files.
+- List direct `.pgn` children only, newest first; do not recurse into subfolders.
+- Refresh every three seconds only while the Import PGN dialog is open, plus on tab focus.
+- Keep paste and single-file import available as fallback.
+- Explain permission and browser support limitations in the UI.
+
+## Review Focus
+
+- A folder with no PGNs shows a useful empty state; test empty enumeration.
+- Uppercase `.PGN` files are included and non-PGN files are excluded; test extension filtering.
+- Newer files sort first and ties sort by name; test deterministic ordering.
+- A folder permission error keeps the dialog usable and offers reconnection; test denied-permission state.
+- A malformed PGN does not replace the current game; test error remains visible after selecting a list item.
+
+---
+
+### Task 1: Local PGN directory access
+
+**Files:**
+- Create: `src/utils/pgnFolder.ts`
+- Test: `src/utils/pgnFolder.test.ts`
+
+**Interfaces:**
+- Produces `PgnFileEntry = { name: string; lastModified: number; size: number; handle: FileSystemFileHandle }`.
+- Produces `choosePgnFolder(): Promise<PgnDirectoryHandle>` using `{ id: 'chess-traces-pgn-folder', mode: 'read', startIn: 'downloads' }`.
+- Produces `listPgnFiles(folder: PgnDirectoryHandle): Promise<PgnFileEntry[]>`, `readPgnFile(file: FileSystemFileHandle): Promise<string>`, and `hasPgnFolderReadPermission(folder: PgnDirectoryHandle): Promise<boolean>`.
+
+- [x] **Step 1: Write failing utility tests** named `lists direct PGN files newest first with a filename tie-breaker`, `returns an empty list when the folder has no PGNs`, `reads text from a selected PGN handle`, `starts folder picking in Downloads with read-only access`, and `reports missing read permission`. Assert that uppercase `.PGN` is included, non-PGN files and nested folders are omitted, and ties are alphabetical.
+- [x] **Step 2: Run `npm test -- src/utils/pgnFolder.test.ts`** and confirm expected missing-export failures.
+- [x] **Step 3: Implement picker, permission query, directory scan, and file read helpers.** Use only user-selected handles; propagate scan/read errors for UI display.
+- [x] **Step 4: Run `npm test -- src/utils/pgnFolder.test.ts`** and confirm all utility assertions pass.
+- [x] **Step 5: Commit** with message `feat: add local PGN directory access`.
+
+### Task 2: Import dialog folder library
+
+**Files:**
+- Create: `src/components/PgnFolderLibrary.tsx`
+- Create: `src/components/PgnFolderLibrary.test.tsx`
+- Modify: `src/components/PgnImportDialog.tsx`
+- Modify: `src/App.css`
+- Modify: `README.md`
+
+**Interfaces:**
+- `PgnFolderLibrary` receives `folder: PgnDirectoryHandle | null`, `onFolderChange(folder: PgnDirectoryHandle | null): void`, and `onImport(pgn: string): string | null`; successful import closes the parent dialog through the existing callback, while a returned error remains visible.
+- `PgnImportDialog` continues to own paste and single-file workflows and renders the folder library below them.
+
+- [x] **Step 1: Write failing component tests** named `explains folder listing is unavailable when the picker is unsupported`, `connects a folder and renders its PGNs`, `shows an empty state when no PGNs exist`, `offers reconnect when folder permission is missing`, `refreshes the list on the interval and tab focus`, `imports the selected PGN`, `keeps the dialog open when a listed PGN is invalid`, and `renders the library inside the Import PGN dialog`.
+- [x] **Step 2: Run `npm test -- src/components/PgnFolderLibrary.test.tsx`** and confirm expected missing-component failures.
+- [x] **Step 3: Implement the folder connection controls and list.** Keep the handle in App state so closing/reopening the dialog during one browser session retains it; request permission only from a user action, rescan every three seconds while mounted, rescan on `visibilitychange`, and clean up the timer/listener on unmount. A page reload requires choosing the folder again.
+- [x] **Step 4: Add responsive, accessible styles** consistent with the existing dark/light themes. Include filename, modified time, empty/loading/error states, and a labeled button for each PGN.
+- [x] **Step 5: Run component tests and `npm run lint`** and confirm the list flow passes without source warnings.
+- [ ] **Step 6: Commit** with message `feat: show local PGN library in import dialog`.
+
+### Task 3: Full verification and commit
+
+**Files:**
+- Verify: all changed project files.
+
+- [ ] **Step 1: Run `npm test`** and confirm all existing and new tests pass.
+- [ ] **Step 2: Run `npm run build` and `npm run lint`** and confirm both succeed.
+- [ ] **Step 3: Inspect `git diff --check` and `git status --short`**; ensure only the approved feature and design/plan docs changed.
+- [ ] **Step 4: Confirm the two task commits contain the code plus approved design/plan docs, and the working tree is clean.**
+
