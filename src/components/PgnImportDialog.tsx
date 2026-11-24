@@ -15,9 +15,13 @@ export function PgnImportDialog({ onClose, onImport, folder, onFolderChange }: P
   const [filename, setFilename] = useState('')
   const [importVersion, setImportVersion] = useState(0)
   const importVersionRef = useRef(0)
+  const dialogMountedRef = useRef(true)
 
-  useEffect(() => () => {
-    importVersionRef.current += 1
+  useEffect(() => {
+    dialogMountedRef.current = true
+    return () => {
+      dialogMountedRef.current = false
+    }
   }, [])
 
   function beginImportAttempt() {
@@ -33,7 +37,7 @@ export function PgnImportDialog({ onClose, onImport, folder, onFolderChange }: P
     const version = beginImportAttempt()
     setFilename(file.name)
     const contents = await file.text()
-    if (version !== importVersionRef.current) return
+    if (!dialogMountedRef.current || version !== importVersionRef.current) return
     setPgn(contents)
     setError('')
   }

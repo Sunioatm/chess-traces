@@ -78,7 +78,7 @@
 - [x] **Step 3: Inspect `git diff --check`, `git status --short`, and the task commits**; confirm the feature code and approved design/plan docs are the only intended changes.
 - [x] **Step 4: Commit the completed verification checklist and confirm `git status --short` is empty.**
 
-### Task 4: Review follow-up and final verification
+### Task 4: First code-review remediation
 
 **Files:**
 - Modify: `src/components/PgnFolderLibrary.tsx`
@@ -92,5 +92,19 @@
 - [x] **Step 2: Fix the review findings.** Keep folder and import errors separate; invalidate stale imports and scans; offer a different-folder action and refresh after scan failures; refresh on window focus; and add an exact filename tie-breaker.
 - [x] **Step 3: Run focused tests, lint, and build**; confirm the regression tests pass and the source has no lint warnings.
 - [x] **Step 4: Commit the review fixes** with message `fix: harden local PGN import races`.
+- [x] **Step 5: Run the full suite, production build, lint, and `git diff --check`; request a fresh read-only review.** The reviewer found three additional edge cases; Task 5 addresses them.
+
+### Task 5: Second code-review remediation
+
+**Files:**
+- Modify: `src/components/PgnImportDialog.tsx`
+- Modify: `src/components/PgnFolderLibrary.tsx`
+- Modify: `src/components/PgnFolderLibrary.test.tsx`
+- Modify: this plan
+
+- [x] **Step 1: Add failing regression tests** for the first malformed import under React StrictMode, a failed first scan masquerading as an empty folder, and a slow file read keeping the list disabled after a newer manual attempt.
+- [x] **Step 2: Fix the findings.** Separate lifecycle cancellation from the import version, show an unavailable state until enumeration succeeds, and tie the pending row indicator to its import version.
+- [x] **Step 3: Run focused tests, lint, and build**; confirm all pass without source warnings.
+- [x] **Step 4: Commit the final fixes** with message `fix: correct import dialog error states`.
 - [ ] **Step 5: Run the full suite, production build, lint, and `git diff --check`; request a fresh read-only review of the final branch.**
 - [ ] **Step 6: Record the final review and verification results, commit the checklist, and confirm the working tree is clean.**

@@ -27,7 +27,7 @@ export function PgnFolderLibrary({ folder, onFolderChange, onImport, importVersi
   const [permission, setPermission] = useState<FolderValue<FolderPermission> | null>(null)
   const [listing, setListing] = useState<FolderValue<PgnFileEntry[]> | null>(null)
   const [scanningFolder, setScanningFolder] = useState<PgnDirectoryHandle | null>(null)
-  const [openingName, setOpeningName] = useState<string | null>(null)
+  const [openingRequest, setOpeningRequest] = useState<{ name: string; version: number } | null>(null)
   const [folderError, setFolderError] = useState('')
   const [importFailure, setImportFailure] = useState<{ message: string; version: number } | null>(null)
   const pickerSupported = typeof window !== 'undefined' && 'showDirectoryPicker' in window
@@ -130,14 +130,14 @@ export function PgnFolderLibrary({ folder, onFolderChange, onImport, importVersi
     setFolderError('')
     setImportFailure(null)
     fileReadSequenceRef.current += 1
-    setOpeningName(null)
+    setOpeningRequest(null)
     try {
       const selectedFolder = await choosePgnFolder()
       if (!mountedRef.current) return
       scanSequenceRef.current += 1
       fileReadSequenceRef.current += 1
       scanTaskRef.current = null
-      setOpeningName(null)
+      setOpeningRequest(null)
       onFolderChange(selectedFolder)
     } catch (cause) {
       if (cause instanceof DOMException && cause.name === 'AbortError') return
@@ -174,7 +174,7 @@ export function PgnFolderLibrary({ folder, onFolderChange, onImport, importVersi
       && folderRef.current === folder
       && importVersionRef.current === importVersion
 
-    setOpeningName(file.name)
+    setOpeningRequest({ name: file.name, version: importVersion })
     setImportFailure(null)
     try {
       const pgn = await readPgnFile(file.handle)
@@ -188,7 +188,7 @@ export function PgnFolderLibrary({ folder, onFolderChange, onImport, importVersi
       }
     } finally {
       if (mountedRef.current && fileReadSequenceRef.current === requestId && folderRef.current === folder) {
-        setOpeningName(null)
+        setOpeningRequest(null)
       }
     }
   }
@@ -199,6 +199,7 @@ export function PgnFolderLibrary({ folder, onFolderChange, onImport, importVersi
   const hasPermission = permissionStatus === 'granted'
   const visibleFiles = listing?.folder === folder ? listing.value : []
   const isScanning = scanningFolder === folder
+  const openingName = openingRequest?.version === importVersion ? openingRequest.name : null
   const importError = importFailure?.version === importVersion ? importFailure.message : ''
 
   return (
@@ -249,8 +250,10 @@ export function PgnFolderLibrary({ folder, onFolderChange, onImport, importVersi
             <p className="pgn-folder-note" role="status">Could not check folder access. Refresh or choose another folder.</p>
           ) : permissionStatus === 'missing' ? (
             <p className="pgn-folder-note" role="status">Grant read access to show files from {folder.name}, or choose another folder.</p>
-          ) : isScanning && listing?.folder !== folder ? (
-            <p className="pgn-folder-note" role="status">Checking for PGN files…</p>
+          ) : listing?.folder !== folder ? (
+            <p className="pgn-folder-note" role="status">
+              {isScanning ? 'Checking for PGN files…' : 'Folder contents could not be loaded. Refresh or choose another folder.'}
+            </p>
           ) : visibleFiles.length === 0 ? (
             <p className="pgn-folder-empty">No .pgn files in this folder yet.</p>
           ) : (

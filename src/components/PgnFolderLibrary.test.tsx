@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import '@testing-library/jest-dom/vitest'
-import { useRef, useState } from 'react'
+import { StrictMode, useRef, useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { PgnDirectoryHandle } from '../utils/pgnFolder'
 import { PgnFolderLibrary } from './PgnFolderLibrary'
@@ -206,6 +206,25 @@ describe('local PGN folder library', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('That PGN could not be imported.')
   })
 
+  it('shows the first malformed folder import error under StrictMode', async () => {
+    const file = makeFileHandle('broken.pgn', 'not a pgn')
+    const onImport = vi.fn().mockReturnValue('That PGN could not be imported.')
+    render(
+      <StrictMode>
+        <PgnImportDialog
+          onClose={vi.fn()}
+          onImport={onImport}
+          folder={makeFolder([file])}
+          onFolderChange={vi.fn()}
+        />
+      </StrictMode>,
+    )
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Open broken.pgn' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('That PGN could not be imported.')
+  })
+
   it('clears a listed-PGN error when a newer manual import attempt starts', async () => {
     const file = makeFileHandle('broken.pgn', 'not a pgn')
     const folder = makeFolder([file])
@@ -288,7 +307,7 @@ describe('local PGN folder library', () => {
   it('keeps a newer pasted PGN from being replaced by a slower folder read', async () => {
     const pendingFile = deferred<File>()
     const file = makeFileHandle('slow.pgn')
-    const onImport = vi.fn().mockReturnValue(null)
+    const onImport = vi.fn((pgn: string) => pgn === '1. d4 d5 *' ? 'That pasted PGN could not be imported.' : null)
     render(
       <PgnImportDialog
         onClose={vi.fn()}
@@ -305,6 +324,8 @@ describe('local PGN folder library', () => {
     fireEvent.click(screen.getByRole('button', { name: /Import game/i }))
     await waitFor(() => expect(onImport).toHaveBeenCalledOnce())
     expect(onImport).toHaveBeenCalledWith('1. d4 d5 *')
+    expect(await screen.findByRole('alert')).toHaveTextContent('That pasted PGN could not be imported.')
+    expect(screen.getByRole('button', { name: 'Open slow.pgn' })).toBeEnabled()
     await act(async () => {
       pendingFile.resolve({ text: async () => '1. e4 e5 *' } as File)
       await pendingFile.promise
@@ -385,6 +406,7 @@ describe('local PGN folder library', () => {
     render(<FolderLibraryHarness initialFolder={folder} />)
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Folder is temporarily unavailable.')
+    expect(screen.queryByText('No .pgn files in this folder yet.')).toBeNull()
     expect(screen.getByRole('button', { name: 'Refresh PGN file list' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Choose another folder' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Grant folder access' })).toBeNull()
