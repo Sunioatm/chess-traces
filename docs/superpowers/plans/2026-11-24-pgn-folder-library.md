@@ -74,4 +74,3 @@
 - [x] **Step 2: Run `npm run build` and `npm run lint`** and confirm both succeed.
 - [x] **Step 3: Inspect `git diff --check`, `git status --short`, and the task commits**; confirm the feature code and approved design/plan docs are the only intended changes.
 - [x] **Step 4: Commit the completed verification checklist and confirm `git status --short` is empty.**
-
