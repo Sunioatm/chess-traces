@@ -64,7 +64,7 @@ export function PgnFolderLibrary({ folder, onFolderChange, onImport, importVersi
         if (!isCurrent()) return
         if (!permitted) {
           setPermission({ folder: target, value: 'missing' })
-          setListing({ folder: target, value: [] })
+          setListing(null)
           setFolderError('')
           return
         }

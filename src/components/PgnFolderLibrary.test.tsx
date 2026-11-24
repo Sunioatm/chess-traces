@@ -412,6 +412,21 @@ describe('local PGN folder library', () => {
     expect(screen.queryByRole('button', { name: 'Grant folder access' })).toBeNull()
   })
 
+  it('does not show an empty state when the first scan fails after permission is granted', async () => {
+    const folder = makeFolder([], 'prompt', 'granted')
+    Object.defineProperty(folder, 'values', {
+      configurable: true,
+      value: async function* () { yield* []; throw new Error('Folder is temporarily unavailable.') },
+    })
+    render(<FolderLibraryHarness initialFolder={folder} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Grant folder access' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Folder is temporarily unavailable.')
+    expect(screen.queryByText('No .pgn files in this folder yet.')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Refresh PGN file list' })).toBeTruthy()
+  })
+
   it('renders the library inside the Import PGN dialog', () => {
     render(
       <PgnImportDialog

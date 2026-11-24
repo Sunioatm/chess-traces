@@ -106,5 +106,18 @@
 - [x] **Step 2: Fix the findings.** Separate lifecycle cancellation from the import version, show an unavailable state until enumeration succeeds, and tie the pending row indicator to its import version.
 - [x] **Step 3: Run focused tests, lint, and build**; confirm all pass without source warnings.
 - [x] **Step 4: Commit the final fixes** with message `fix: correct import dialog error states`.
-- [ ] **Step 5: Run the full suite, production build, lint, and `git diff --check`; request a fresh read-only review of the final branch.**
-- [ ] **Step 6: Record the final review and verification results, commit the checklist, and confirm the working tree is clean.**
+- [x] **Step 5: Run the full suite, production build, lint, and `git diff --check`; request a fresh read-only review.** The reviewer found one permission-recovery case that still displayed a false empty state; Task 6 addresses it.
+
+### Task 6: Permission-recovery listing state
+
+**Files:**
+- Modify: `src/components/PgnFolderLibrary.tsx`
+- Modify: `src/components/PgnFolderLibrary.test.tsx`
+- Modify: this plan
+
+- [x] **Step 1: Add a failing regression test** for a folder that starts without permission, grants access, then fails its first enumeration.
+- [x] **Step 2: Keep listing state unknown until enumeration succeeds.** Permission loss clears the listing instead of storing a false empty list.
+- [x] **Step 3: Run focused tests, lint, and build**; confirm all pass without source warnings.
+- [x] **Step 4: Commit the final scan-state fix** with message `fix: distinguish folder access from empty listing`.
+- [ ] **Step 5: Run the full suite, production build, lint, and `git diff --check`; request a final read-only review.**
+- [ ] **Step 6: Record the review and verification results, commit the checklist, and confirm the working tree is clean.**
