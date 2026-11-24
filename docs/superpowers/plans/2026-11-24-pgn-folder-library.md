@@ -6,7 +6,7 @@
 
 **Architecture:** Use the browser directory picker for read-only access, keep the selected handle in app memory, and enumerate direct `.pgn` children. A small React library component owns permission, refresh, and selection state; selected files use the app's existing PGN import callback.
 
-**Tech Stack:** React 19, TypeScript, File System Access API, IndexedDB, Vitest, Testing Library.
+**Tech Stack:** React 19, TypeScript, File System Access API, Vitest, Testing Library.
 
 **Spec:** `docs/superpowers/specs/2026-11-24-pgn-folder-library-design.md`
 
@@ -63,15 +63,15 @@
 - [x] **Step 3: Implement the folder connection controls and list.** Keep the handle in App state so closing/reopening the dialog during one browser session retains it; request permission only from a user action, rescan every three seconds while mounted, rescan on `visibilitychange`, and clean up the timer/listener on unmount. A page reload requires choosing the folder again.
 - [x] **Step 4: Add responsive, accessible styles** consistent with the existing dark/light themes. Include filename, modified time, empty/loading/error states, and a labeled button for each PGN.
 - [x] **Step 5: Run component tests and `npm run lint`** and confirm the list flow passes without source warnings.
-- [ ] **Step 6: Commit** with message `feat: show local PGN library in import dialog`.
+- [x] **Step 6: Commit** with message `feat: show local PGN library in import dialog`.
 
 ### Task 3: Full verification and commit
 
 **Files:**
 - Verify: all changed project files.
 
-- [ ] **Step 1: Run `npm test`** and confirm all existing and new tests pass.
-- [ ] **Step 2: Run `npm run build` and `npm run lint`** and confirm both succeed.
-- [ ] **Step 3: Inspect `git diff --check` and `git status --short`**; ensure only the approved feature and design/plan docs changed.
-- [ ] **Step 4: Confirm the two task commits contain the code plus approved design/plan docs, and the working tree is clean.**
+- [x] **Step 1: Run `npm test`** and confirm all existing and new tests pass.
+- [x] **Step 2: Run `npm run build` and `npm run lint`** and confirm both succeed.
+- [x] **Step 3: Inspect `git diff --check`, `git status --short`, and the task commits**; confirm the feature code and approved design/plan docs are the only intended changes.
+- [x] **Step 4: Commit the completed verification checklist and confirm `git status --short` is empty.**
 

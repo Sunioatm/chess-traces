@@ -22,7 +22,7 @@ Show the user the PGN games already saved in a local PC folder, especially Downl
 
 ## Approaches considered
 
-1. **Browser folder picker with periodic scanning (selected).** The user chooses Downloads or another folder. ChessTraces saves the directory handle in IndexedDB, lists PGNs, and rescans while the dialog is open. This fits the existing web app and provides automatic updates without packaging a desktop app.
+1. **Browser folder picker with periodic scanning (selected).** The user chooses Downloads or another folder. ChessTraces keeps the directory handle in app memory for the current page session, lists PGNs, and rescans while the dialog is open. This fits the existing web app and provides automatic updates without packaging a desktop app.
 2. **Desktop application with a native file watcher.** This can watch a configured path while the app is closed, but requires a Windows desktop package and installation workflow beyond the requested in-app list.
 3. **Manual file selection only.** This is the current behavior and cannot show the existing folder contents or update after a download without another picker action.
 
@@ -33,7 +33,7 @@ Show the user the PGN games already saved in a local PC folder, especially Downl
 - Refresh approximately every three seconds while the dialog is open; rescan immediately when the tab regains focus.
 - Clicking a list item loads it through the existing PGN parser and closes the dialog on success. Invalid PGNs show an error and keep the dialog open.
 - If directory picking is unavailable, retain paste and single-file import and explain that folder listing is unsupported in this browser.
-- Browser access depends on explicit user permission. The folder must be selected again after a page reload or browser restart.
+- Browser access depends on explicit user permission. The folder must be selected again after a page reload.
 
 ## Acceptance checks
 
