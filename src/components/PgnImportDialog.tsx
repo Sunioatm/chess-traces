@@ -1,4 +1,4 @@
-import { useState, type ChangeEvent, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
 import type { PgnDirectoryHandle } from '../utils/pgnFolder'
 import { PgnFolderLibrary } from './PgnFolderLibrary'
 
@@ -13,17 +13,34 @@ export function PgnImportDialog({ onClose, onImport, folder, onFolderChange }: P
   const [pgn, setPgn] = useState('')
   const [error, setError] = useState('')
   const [filename, setFilename] = useState('')
+  const [importVersion, setImportVersion] = useState(0)
+  const importVersionRef = useRef(0)
+
+  useEffect(() => () => {
+    importVersionRef.current += 1
+  }, [])
+
+  function beginImportAttempt() {
+    const nextVersion = importVersionRef.current + 1
+    importVersionRef.current = nextVersion
+    setImportVersion(nextVersion)
+    return nextVersion
+  }
 
   async function handleFile(event: ChangeEvent<HTMLInputElement>) {
     const file = event.currentTarget.files?.[0]
     if (!file) return
+    const version = beginImportAttempt()
     setFilename(file.name)
-    setPgn(await file.text())
+    const contents = await file.text()
+    if (version !== importVersionRef.current) return
+    setPgn(contents)
     setError('')
   }
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    beginImportAttempt()
     const message = onImport(pgn)
     if (message) setError(message)
   }
@@ -61,7 +78,13 @@ export function PgnImportDialog({ onClose, onImport, folder, onFolderChange }: P
             <span>Standard chess PGN</span>
           </div>
           {error && <p className="form-error" role="alert">{error}</p>}
-          <PgnFolderLibrary folder={folder} onFolderChange={onFolderChange} onImport={onImport} />
+          <PgnFolderLibrary
+            folder={folder}
+            onFolderChange={onFolderChange}
+            onImport={onImport}
+            importVersion={importVersion}
+            importVersionRef={importVersionRef}
+          />
           <div className="dialog-actions">
             <button className="button button-quiet" type="button" onClick={onClose}>Cancel</button>
             <button className="button button-primary" type="submit"><UploadIcon /> Import game</button>

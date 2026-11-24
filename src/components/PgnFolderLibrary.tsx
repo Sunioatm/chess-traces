@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   choosePgnFolder,
   hasPgnFolderReadPermission,
@@ -12,124 +12,194 @@ interface PgnFolderLibraryProps {
   folder: PgnDirectoryHandle | null
   onFolderChange: (folder: PgnDirectoryHandle | null) => void
   onImport: (pgn: string) => string | null
+  importVersion: number
+  importVersionRef: { current: number }
 }
 
-export function PgnFolderLibrary({ folder, onFolderChange, onImport }: PgnFolderLibraryProps) {
-  const [hasPermission, setHasPermission] = useState(false)
-  const [files, setFiles] = useState<PgnFileEntry[]>([])
-  const [isScanning, setIsScanning] = useState(folder !== null)
+type FolderPermission = 'checking' | 'granted' | 'missing' | 'error'
+
+interface FolderValue<T> {
+  folder: PgnDirectoryHandle
+  value: T
+}
+
+export function PgnFolderLibrary({ folder, onFolderChange, onImport, importVersion, importVersionRef }: PgnFolderLibraryProps) {
+  const [permission, setPermission] = useState<FolderValue<FolderPermission> | null>(null)
+  const [listing, setListing] = useState<FolderValue<PgnFileEntry[]> | null>(null)
+  const [scanningFolder, setScanningFolder] = useState<PgnDirectoryHandle | null>(null)
   const [openingName, setOpeningName] = useState<string | null>(null)
-  const [error, setError] = useState('')
+  const [folderError, setFolderError] = useState('')
+  const [importFailure, setImportFailure] = useState<{ message: string; version: number } | null>(null)
   const pickerSupported = typeof window !== 'undefined' && 'showDirectoryPicker' in window
+  const folderRef = useRef(folder)
+  const permissionRef = useRef(permission)
+  const scanSequenceRef = useRef(0)
+  const fileReadSequenceRef = useRef(0)
+  const scanTaskRef = useRef<{ folder: PgnDirectoryHandle; promise: Promise<void> } | null>(null)
+  const mountedRef = useRef(true)
+
+  useLayoutEffect(() => {
+    folderRef.current = folder
+    permissionRef.current = permission
+  }, [folder, permission])
+
+  const runScan = useCallback((target: PgnDirectoryHandle): Promise<void> => {
+    if (!mountedRef.current || folderRef.current !== target) return Promise.resolve()
+    if (scanTaskRef.current?.folder === target) return scanTaskRef.current.promise
+
+    const requestId = ++scanSequenceRef.current
+    if (permissionRef.current?.folder !== target) {
+      setPermission({ folder: target, value: 'checking' })
+    }
+    setScanningFolder(target)
+
+    const isCurrent = () => mountedRef.current
+      && folderRef.current === target
+      && scanSequenceRef.current === requestId
+
+    const promise = (async () => {
+      let permissionGranted = false
+      try {
+        const permitted = await hasPgnFolderReadPermission(target)
+        if (!isCurrent()) return
+        if (!permitted) {
+          setPermission({ folder: target, value: 'missing' })
+          setListing({ folder: target, value: [] })
+          setFolderError('')
+          return
+        }
+
+        permissionGranted = true
+        setPermission({ folder: target, value: 'granted' })
+        const nextFiles = await listPgnFiles(target)
+        if (!isCurrent()) return
+        setListing({ folder: target, value: nextFiles })
+        setFolderError('')
+      } catch (cause) {
+        if (!isCurrent()) return
+        const currentPermission = permissionRef.current
+        if (!permissionGranted && (currentPermission?.folder !== target || currentPermission.value === 'checking')) {
+          setPermission({ folder: target, value: 'error' })
+        }
+        setFolderError(cause instanceof Error ? cause.message : 'Could not read this folder.')
+      } finally {
+        if (isCurrent()) setScanningFolder(null)
+      }
+    })()
+
+    scanTaskRef.current = { folder: target, promise }
+    void promise.finally(() => {
+      if (scanTaskRef.current?.promise === promise) scanTaskRef.current = null
+    })
+    return promise
+  }, [])
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      scanSequenceRef.current += 1
+      fileReadSequenceRef.current += 1
+      scanTaskRef.current = null
+    }
+  }, [])
 
   useEffect(() => {
     if (!folder) return
 
-    let active = true
-    const scanFolder = async () => {
-      try {
-        const permitted = await hasPgnFolderReadPermission(folder)
-        if (!active) return
-        if (!permitted) {
-          setHasPermission(false)
-          setFiles([])
-          return
-        }
-
-        const nextFiles = await listPgnFiles(folder)
-        if (!active) return
-        setHasPermission(true)
-        setFiles(nextFiles)
-        setError('')
-      } catch (cause) {
-        if (active) {
-          setError(cause instanceof Error ? cause.message : 'Could not read this folder.')
-          setHasPermission(false)
-        }
-      } finally {
-        if (active) setIsScanning(false)
-      }
+    const scan = () => void runScan(folder)
+    const refreshWhenActive = () => {
+      if (document.visibilityState === 'visible') scan()
     }
 
-    void scanFolder()
-    const interval = window.setInterval(() => void scanFolder(), 3000)
-    const refreshWhenVisible = () => {
-      if (document.visibilityState === 'visible') void scanFolder()
-    }
-    document.addEventListener('visibilitychange', refreshWhenVisible)
+    scan()
+    const interval = window.setInterval(scan, 3000)
+    document.addEventListener('visibilitychange', refreshWhenActive)
+    window.addEventListener('focus', refreshWhenActive)
 
     return () => {
-      active = false
+      scanSequenceRef.current += 1
+      if (scanTaskRef.current?.folder === folder) scanTaskRef.current = null
+      document.removeEventListener('visibilitychange', refreshWhenActive)
+      window.removeEventListener('focus', refreshWhenActive)
       window.clearInterval(interval)
-      document.removeEventListener('visibilitychange', refreshWhenVisible)
     }
-  }, [folder])
+  }, [folder, runScan])
 
-  async function refreshFolder(target: PgnDirectoryHandle) {
-    setIsScanning(true)
+  async function connectFolder() {
+    setFolderError('')
+    setImportFailure(null)
+    fileReadSequenceRef.current += 1
+    setOpeningName(null)
     try {
-      const permitted = await hasPgnFolderReadPermission(target)
-      if (!permitted) {
-        setHasPermission(false)
-        setFiles([])
-        return
-      }
-
-      const nextFiles = await listPgnFiles(target)
-      setHasPermission(true)
-      setFiles(nextFiles)
-      setError('')
+      const selectedFolder = await choosePgnFolder()
+      if (!mountedRef.current) return
+      scanSequenceRef.current += 1
+      fileReadSequenceRef.current += 1
+      scanTaskRef.current = null
+      setOpeningName(null)
+      onFolderChange(selectedFolder)
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not read this folder.')
-      setHasPermission(false)
-    } finally {
-      setIsScanning(false)
+      if (cause instanceof DOMException && cause.name === 'AbortError') return
+      setFolderError(cause instanceof Error ? cause.message : 'Could not connect to this folder.')
     }
   }
 
-  async function connectFolder() {
-    setError('')
+  async function requestFolderAccess() {
+    if (!folder) return
+    setFolderError('')
     try {
-      if (folder && !hasPermission) {
-        setIsScanning(true)
-        const permission = await folder.requestPermission({ mode: 'read' })
-        if (permission !== 'granted') {
-          setIsScanning(false)
-          setError('Folder access was not granted. You can still paste a PGN or choose one file above.')
-          return
-        }
-        await refreshFolder(folder)
+      const result = await folder.requestPermission({ mode: 'read' })
+      if (!mountedRef.current || folderRef.current !== folder) return
+      if (result !== 'granted') {
+        setPermission({ folder, value: 'missing' })
+        setFolderError('Folder access was not granted. You can choose another folder, paste a PGN, or choose one file above.')
         return
       }
-
-      const selectedFolder = await choosePgnFolder()
-      setIsScanning(true)
-      onFolderChange(selectedFolder)
+      setPermission({ folder, value: 'granted' })
+      await runScan(folder)
     } catch (cause) {
-      setIsScanning(false)
-      if (cause instanceof DOMException && cause.name === 'AbortError') return
-      setError(cause instanceof Error ? cause.message : 'Could not connect to this folder.')
+      if (mountedRef.current && folderRef.current === folder) {
+        setFolderError(cause instanceof Error ? cause.message : 'Could not request folder access.')
+      }
     }
   }
 
   async function openFile(file: PgnFileEntry) {
+    if (!folder) return
+    const requestId = ++fileReadSequenceRef.current
+    const importVersion = importVersionRef.current
+    const isCurrent = () => mountedRef.current
+      && fileReadSequenceRef.current === requestId
+      && folderRef.current === folder
+      && importVersionRef.current === importVersion
+
     setOpeningName(file.name)
-    setError('')
+    setImportFailure(null)
     try {
-      const message = onImport(await readPgnFile(file.handle))
-      if (message) setError(message)
+      const pgn = await readPgnFile(file.handle)
+      if (!isCurrent()) return
+      const message = onImport(pgn)
+      if (message) setImportFailure({ message, version: importVersion })
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : `Could not read ${file.name}.`)
+      if (isCurrent()) {
+        const message = cause instanceof Error ? cause.message : `Could not read ${file.name}.`
+        setImportFailure({ message, version: importVersion })
+      }
     } finally {
-      setOpeningName(null)
+      if (mountedRef.current && fileReadSequenceRef.current === requestId && folderRef.current === folder) {
+        setOpeningName(null)
+      }
     }
   }
 
-  const connectLabel = !folder
-    ? 'Connect Downloads folder'
-    : hasPermission
-      ? 'Change folder'
-      : 'Grant folder access'
+  const permissionStatus = folder
+    ? permission?.folder === folder ? permission.value : 'checking'
+    : null
+  const hasPermission = permissionStatus === 'granted'
+  const visibleFiles = listing?.folder === folder ? listing.value : []
+  const isScanning = scanningFolder === folder
+  const importError = importFailure?.version === importVersion ? importFailure.message : ''
 
   return (
     <section className="pgn-folder-library" aria-labelledby="pgn-folder-library-title">
@@ -138,14 +208,21 @@ export function PgnFolderLibrary({ folder, onFolderChange, onImport }: PgnFolder
           <p className="eyebrow">Local library</p>
           <h3 id="pgn-folder-library-title">PGN files on your PC</h3>
         </div>
-        <button
-          className="button button-quiet pgn-folder-connect"
-          type="button"
-          onClick={() => void connectFolder()}
-          disabled={!pickerSupported && !folder}
-        >
-          {connectLabel}
-        </button>
+        <div className="pgn-folder-actions">
+          <button
+            className="button button-quiet pgn-folder-connect"
+            type="button"
+            onClick={() => void connectFolder()}
+            disabled={!pickerSupported}
+          >
+            {folder ? 'Choose another folder' : 'Connect Downloads folder'}
+          </button>
+          {folder && permissionStatus === 'missing' && (
+            <button className="button button-quiet pgn-folder-connect" type="button" onClick={() => void requestFolderAccess()}>
+              Grant folder access
+            </button>
+          )}
+        </div>
       </div>
 
       {!pickerSupported && !folder ? (
@@ -156,24 +233,29 @@ export function PgnFolderLibrary({ folder, onFolderChange, onImport }: PgnFolder
         <>
           <div className="pgn-folder-status">
             <span>{folder ? `Folder: ${folder.name}` : 'Choose Downloads or another folder to list saved games.'}</span>
-            {folder && hasPermission && (
-              <button className="text-button" type="button" onClick={() => void refreshFolder(folder)} aria-label="Refresh PGN file list">
+            {folder && (hasPermission || permissionStatus === 'error') && (
+              <button className="text-button" type="button" onClick={() => void runScan(folder)} aria-label="Refresh PGN file list">
                 Refresh
               </button>
             )}
           </div>
-          {error && <p className="form-error pgn-folder-error" role="alert">{error}</p>}
+          {folderError && <p className="form-error pgn-folder-error" role="alert">{folderError}</p>}
+          {importError && <p className="form-error pgn-folder-error" role="alert">{importError}</p>}
           {!folder ? (
             <p className="pgn-folder-note">The folder is read-only. Its .pgn files refresh while this dialog is open.</p>
-          ) : !hasPermission ? (
-            <p className="pgn-folder-note" role="status">Grant read access to show files from {folder.name}.</p>
-          ) : isScanning && files.length === 0 ? (
+          ) : permissionStatus === 'checking' ? (
+            <p className="pgn-folder-note" role="status">Checking read access to {folder.name}…</p>
+          ) : permissionStatus === 'error' ? (
+            <p className="pgn-folder-note" role="status">Could not check folder access. Refresh or choose another folder.</p>
+          ) : permissionStatus === 'missing' ? (
+            <p className="pgn-folder-note" role="status">Grant read access to show files from {folder.name}, or choose another folder.</p>
+          ) : isScanning && listing?.folder !== folder ? (
             <p className="pgn-folder-note" role="status">Checking for PGN files…</p>
-          ) : files.length === 0 ? (
+          ) : visibleFiles.length === 0 ? (
             <p className="pgn-folder-empty">No .pgn files in this folder yet.</p>
           ) : (
             <ul className="pgn-folder-list" aria-label="Local PGN files">
-              {files.map((file) => (
+              {visibleFiles.map((file) => (
                 <li key={file.name}>
                   <button
                     className="pgn-folder-file"

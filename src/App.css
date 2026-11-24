@@ -241,6 +241,7 @@ h1 { max-width: 760px; margin-bottom: 7px; font-size: clamp(28px, 3vw, 39px); fo
 .pgn-folder-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .pgn-folder-heading .eyebrow { margin: 0 0 4px; }
 .pgn-folder-heading h3 { margin: 0; color: var(--text); font-size: 14px; font-weight: 590; letter-spacing: -.2px; }
+.pgn-folder-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 6px; }
 .pgn-folder-connect { min-height: 34px; padding: 0 10px; font-size: 10px; white-space: nowrap; }
 .pgn-folder-status { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: var(--muted); font-size: 10px; }
 .pgn-folder-status .text-button { min-height: 30px; padding: 3px 7px; font-size: 10px; }

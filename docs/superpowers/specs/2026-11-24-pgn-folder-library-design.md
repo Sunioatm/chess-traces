@@ -33,6 +33,7 @@ Show the user the PGN games already saved in a local PC folder, especially Downl
 - Refresh approximately every three seconds while the dialog is open; rescan immediately when the tab regains focus.
 - Clicking a list item loads it through the existing PGN parser and closes the dialog on success. Invalid PGNs show an error and keep the dialog open.
 - If directory picking is unavailable, retain paste and single-file import and explain that folder listing is unsupported in this browser.
+- If a folder scan fails, show the error while keeping refresh and choose-another-folder actions available; do not mistake a read failure for a permission denial.
 - Browser access depends on explicit user permission. The folder must be selected again after a page reload.
 
 ## Acceptance checks

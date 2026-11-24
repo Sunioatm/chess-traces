@@ -22,9 +22,12 @@
 
 - A folder with no PGNs shows a useful empty state; test empty enumeration.
 - Uppercase `.PGN` files are included and non-PGN files are excluded; test extension filtering.
-- Newer files sort first and ties sort by name; test deterministic ordering.
-- A folder permission error keeps the dialog usable and offers reconnection; test denied-permission state.
-- A malformed PGN does not replace the current game; test error remains visible after selecting a list item.
+- Newer files sort first and ties sort by name, including locale-equivalent names; test deterministic ordering across input orders.
+- A folder permission error keeps the dialog usable and offers both permission recovery and a different folder; test denied-permission state.
+- Folder listing errors stay separate from permission errors and retain a usable refresh path.
+- Folder scans discard results from a previous selection; stale file reads do not import after Cancel, folder change, or a newer manual import.
+- A malformed PGN does not replace the current game; its error remains visible through background refresh and clears on a new import attempt.
+- Automatic scans refresh every three seconds, when the document becomes visible, and when the window regains focus; overlapping scans coalesce.
 
 ---
 
@@ -58,7 +61,7 @@
 - `PgnFolderLibrary` receives `folder: PgnDirectoryHandle | null`, `onFolderChange(folder: PgnDirectoryHandle | null): void`, and `onImport(pgn: string): string | null`; successful import closes the parent dialog through the existing callback, while a returned error remains visible.
 - `PgnImportDialog` continues to own paste and single-file workflows and renders the folder library below them.
 
-- [x] **Step 1: Write failing component tests** named `explains folder listing is unavailable when the picker is unsupported`, `connects a folder and renders its PGNs`, `shows an empty state when no PGNs exist`, `offers reconnect when folder permission is missing`, `refreshes the list on the interval and tab focus`, `imports the selected PGN`, `keeps the dialog open when a listed PGN is invalid`, and `renders the library inside the Import PGN dialog`.
+- [x] **Step 1: Write failing component tests** for unsupported browsers, folder selection, empty folders, permission checking/recovery, interval/visibility/focus refresh, PGN import, persistent malformed-PGN errors, stale reads, folder switching, enumeration errors, and Import PGN dialog integration.
 - [x] **Step 2: Run `npm test -- src/components/PgnFolderLibrary.test.tsx`** and confirm expected missing-component failures.
 - [x] **Step 3: Implement the folder connection controls and list.** Keep the handle in App state so closing/reopening the dialog during one browser session retains it; request permission only from a user action, rescan every three seconds while mounted, rescan on `visibilitychange`, and clean up the timer/listener on unmount. A page reload requires choosing the folder again.
 - [x] **Step 4: Add responsive, accessible styles** consistent with the existing dark/light themes. Include filename, modified time, empty/loading/error states, and a labeled button for each PGN.
@@ -74,3 +77,20 @@
 - [x] **Step 2: Run `npm run build` and `npm run lint`** and confirm both succeed.
 - [x] **Step 3: Inspect `git diff --check`, `git status --short`, and the task commits**; confirm the feature code and approved design/plan docs are the only intended changes.
 - [x] **Step 4: Commit the completed verification checklist and confirm `git status --short` is empty.**
+
+### Task 4: Review follow-up and final verification
+
+**Files:**
+- Modify: `src/components/PgnFolderLibrary.tsx`
+- Modify: `src/components/PgnFolderLibrary.test.tsx`
+- Modify: `src/components/PgnImportDialog.tsx`
+- Modify: `src/utils/pgnFolder.ts`
+- Modify: `src/utils/pgnFolder.test.ts`
+- Modify: `src/App.css`, `README.md`, and this plan
+
+- [x] **Step 1: Add failing regression tests** for errors cleared by scans, out-of-order imports, stale folder scans, focus refresh, permission-state loading, and deterministic ordering for locale-equivalent names.
+- [x] **Step 2: Fix the review findings.** Keep folder and import errors separate; invalidate stale imports and scans; offer a different-folder action and refresh after scan failures; refresh on window focus; and add an exact filename tie-breaker.
+- [x] **Step 3: Run focused tests, lint, and build**; confirm the regression tests pass and the source has no lint warnings.
+- [x] **Step 4: Commit the review fixes** with message `fix: harden local PGN import races`.
+- [ ] **Step 5: Run the full suite, production build, lint, and `git diff --check`; request a fresh read-only review of the final branch.**
+- [ ] **Step 6: Record the final review and verification results, commit the checklist, and confirm the working tree is clean.**

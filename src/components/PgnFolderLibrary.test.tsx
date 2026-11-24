@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import '@testing-library/jest-dom/vitest'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { PgnDirectoryHandle } from '../utils/pgnFolder'
 import { PgnFolderLibrary } from './PgnFolderLibrary'
@@ -18,6 +18,12 @@ function makeFileHandle(name: string, contents = '1. e4 e5 *', lastModified = 10
       text: async () => contents,
     } as File),
   } as unknown as FileSystemFileHandle
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((resolvePromise) => { resolve = resolvePromise })
+  return { promise, resolve }
 }
 
 function makeFolder(
@@ -43,12 +49,15 @@ function makeFolder(
 function FolderLibraryHarness({
   initialFolder = null,
   onImport = vi.fn().mockReturnValue(null),
+  importVersion = 0,
 }: {
   initialFolder?: PgnDirectoryHandle | null
   onImport?: (pgn: string) => string | null
+  importVersion?: number
 }) {
   const [folder, setFolder] = useState(initialFolder)
-  return <PgnFolderLibrary folder={folder} onFolderChange={setFolder} onImport={onImport} />
+  const importVersionRef = useRef(importVersion)
+  return <PgnFolderLibrary folder={folder} onFolderChange={setFolder} onImport={onImport} importVersion={importVersion} importVersionRef={importVersionRef} />
 }
 
 function setDirectoryPicker(picker: ReturnType<typeof vi.fn>) {
@@ -88,18 +97,36 @@ describe('local PGN folder library', () => {
     expect(await screen.findByText('No .pgn files in this folder yet.')).toBeTruthy()
   })
 
+  it('shows a permission check before offering to grant access', async () => {
+    const permission = deferred<PermissionState>()
+    const folder = makeFolder([])
+    ;(folder.queryPermission as ReturnType<typeof vi.fn>).mockReturnValueOnce(permission.promise)
+    render(<FolderLibraryHarness initialFolder={folder} />)
+
+    expect(screen.getByRole('status')).toHaveTextContent('Checking read access to Downloads')
+    expect(screen.queryByRole('button', { name: 'Grant folder access' })).toBeNull()
+    await act(async () => {
+      permission.resolve('prompt')
+      await permission.promise
+    })
+
+    expect(await screen.findByRole('button', { name: 'Grant folder access' })).toBeTruthy()
+  })
+
   it('offers reconnect when folder permission is missing', async () => {
     const file = makeFileHandle('saved-game.pgn')
     const folder = makeFolder([file], 'prompt', 'granted')
+    setDirectoryPicker(vi.fn().mockResolvedValue(makeFolder([])))
     render(<FolderLibraryHarness initialFolder={folder} />)
 
+    expect(screen.getByRole('button', { name: 'Choose another folder' })).toBeEnabled()
     fireEvent.click(await screen.findByRole('button', { name: 'Grant folder access' }))
 
     expect(folder.requestPermission).toHaveBeenCalledWith({ mode: 'read' })
     expect(await screen.findByRole('button', { name: 'Open saved-game.pgn' })).toBeTruthy()
   })
 
-  it('refreshes the list on the interval and when the tab returns to the foreground', async () => {
+  it('refreshes on the interval, tab visibility, and window focus', async () => {
     vi.useFakeTimers()
     const file = makeFileHandle('live-game.pgn')
     const folder = makeFolder([file])
@@ -123,6 +150,14 @@ describe('local PGN folder library', () => {
       await Promise.resolve()
     })
     expect((file.getFile as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThan(readsAfterInterval)
+
+    const readsAfterVisibility = (file.getFile as ReturnType<typeof vi.fn>).mock.calls.length
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'))
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect((file.getFile as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThan(readsAfterVisibility)
   })
 
   it('imports the selected PGN', async () => {
@@ -143,6 +178,216 @@ describe('local PGN folder library', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Open broken.pgn' }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent('That PGN could not be imported.')
+  })
+
+  it('keeps an invalid-PGN error visible after a background refresh', async () => {
+    vi.useFakeTimers()
+    const file = makeFileHandle('broken.pgn', 'not a pgn')
+    const onImport = vi.fn().mockReturnValue('That PGN could not be imported.')
+    render(<FolderLibraryHarness initialFolder={makeFolder([file])} onImport={onImport} />)
+    await act(async () => {
+      await Promise.resolve()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Open broken.pgn' }))
+      await Promise.resolve()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(screen.getByRole('alert')).toHaveTextContent('That PGN could not be imported.')
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000)
+    })
+
+    expect(screen.getByRole('alert')).toHaveTextContent('That PGN could not be imported.')
+  })
+
+  it('clears a listed-PGN error when a newer manual import attempt starts', async () => {
+    const file = makeFileHandle('broken.pgn', 'not a pgn')
+    const folder = makeFolder([file])
+    const onImport = vi.fn().mockReturnValue('That PGN could not be imported.')
+    const importVersionRef = { current: 0 }
+    let importVersion = 0
+    const { rerender } = render(
+      <PgnFolderLibrary
+        folder={folder}
+        onFolderChange={vi.fn()}
+        onImport={onImport}
+        importVersion={importVersion}
+        importVersionRef={importVersionRef}
+      />,
+    )
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Open broken.pgn' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('That PGN could not be imported.')
+    importVersion += 1
+    importVersionRef.current = importVersion
+    rerender(
+      <PgnFolderLibrary
+        folder={folder}
+        onFolderChange={vi.fn()}
+        onImport={onImport}
+        importVersion={importVersion}
+        importVersionRef={importVersionRef}
+      />,
+    )
+
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('does not import a listed PGN after the dialog is unmounted', async () => {
+    const pendingFile = deferred<File>()
+    const file = makeFileHandle('slow.pgn')
+    const onImport = vi.fn().mockReturnValue(null)
+    const { unmount } = render(<FolderLibraryHarness initialFolder={makeFolder([file])} onImport={onImport} />)
+    await screen.findByRole('button', { name: 'Open slow.pgn' })
+    ;(file.getFile as ReturnType<typeof vi.fn>).mockReturnValueOnce(pendingFile.promise)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open slow.pgn' }))
+    unmount()
+    await act(async () => {
+      pendingFile.resolve({ text: async () => '1. e4 e5 *' } as File)
+      await pendingFile.promise
+    })
+
+    expect(onImport).not.toHaveBeenCalled()
+  })
+
+  it('does not import a pending folder PGN after Cancel closes the import dialog', async () => {
+    const pendingFile = deferred<File>()
+    const file = makeFileHandle('slow.pgn')
+    const onImport = vi.fn().mockReturnValue(null)
+    const onClose = vi.fn()
+    const { unmount } = render(
+      <PgnImportDialog
+        onClose={onClose}
+        onImport={onImport}
+        folder={makeFolder([file])}
+        onFolderChange={vi.fn()}
+      />,
+    )
+    await screen.findByRole('button', { name: 'Open slow.pgn' })
+    ;(file.getFile as ReturnType<typeof vi.fn>).mockReturnValueOnce(pendingFile.promise)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open slow.pgn' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(onClose).toHaveBeenCalledOnce()
+    unmount()
+    await act(async () => {
+      pendingFile.resolve({ text: async () => '1. e4 e5 *' } as File)
+      await pendingFile.promise
+    })
+
+    expect(onImport).not.toHaveBeenCalled()
+  })
+
+  it('keeps a newer pasted PGN from being replaced by a slower folder read', async () => {
+    const pendingFile = deferred<File>()
+    const file = makeFileHandle('slow.pgn')
+    const onImport = vi.fn().mockReturnValue(null)
+    render(
+      <PgnImportDialog
+        onClose={vi.fn()}
+        onImport={onImport}
+        folder={makeFolder([file])}
+        onFolderChange={vi.fn()}
+      />,
+    )
+    await screen.findByRole('button', { name: 'Open slow.pgn' })
+    ;(file.getFile as ReturnType<typeof vi.fn>).mockReturnValueOnce(pendingFile.promise)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open slow.pgn' }))
+    fireEvent.change(screen.getByLabelText('Paste your PGN'), { target: { value: '1. d4 d5 *' } })
+    fireEvent.click(screen.getByRole('button', { name: /Import game/i }))
+    await waitFor(() => expect(onImport).toHaveBeenCalledOnce())
+    expect(onImport).toHaveBeenCalledWith('1. d4 d5 *')
+    await act(async () => {
+      pendingFile.resolve({ text: async () => '1. e4 e5 *' } as File)
+      await pendingFile.promise
+    })
+
+    expect(onImport).toHaveBeenCalledOnce()
+  })
+
+  it('does not import a listed PGN after a newer manual import attempt starts', async () => {
+    const pendingFile = deferred<File>()
+    const file = makeFileHandle('slow.pgn')
+    const folder = makeFolder([file])
+    const onImport = vi.fn().mockReturnValue(null)
+    const importVersionRef = { current: 0 }
+    let importVersion = 0
+    const { rerender } = render(
+      <PgnFolderLibrary
+        folder={folder}
+        onFolderChange={vi.fn()}
+        onImport={onImport}
+        importVersion={importVersion}
+        importVersionRef={importVersionRef}
+      />,
+    )
+    await screen.findByRole('button', { name: 'Open slow.pgn' })
+    ;(file.getFile as ReturnType<typeof vi.fn>).mockReturnValueOnce(pendingFile.promise)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open slow.pgn' }))
+    importVersion += 1
+    importVersionRef.current = importVersion
+    rerender(
+      <PgnFolderLibrary
+        folder={folder}
+        onFolderChange={vi.fn()}
+        onImport={onImport}
+        importVersion={importVersion}
+        importVersionRef={importVersionRef}
+      />,
+    )
+    await act(async () => {
+      pendingFile.resolve({ text: async () => '1. e4 e5 *' } as File)
+      await pendingFile.promise
+    })
+
+    expect(onImport).not.toHaveBeenCalled()
+  })
+
+  it('shows a newly chosen folder without restoring stale results from the previous folder', async () => {
+    const oldFolderFile = makeFileHandle('old-folder.pgn')
+    const nextFolderFile = makeFileHandle('new-folder.pgn')
+    const nextFolder = makeFolder([nextFolderFile])
+    const pendingFile = deferred<File>()
+    const oldFolder = makeFolder([oldFolderFile])
+    setDirectoryPicker(vi.fn().mockResolvedValue(nextFolder))
+    render(<FolderLibraryHarness initialFolder={oldFolder} />)
+    await screen.findByRole('button', { name: 'Open old-folder.pgn' })
+    ;(oldFolderFile.getFile as ReturnType<typeof vi.fn>).mockReturnValueOnce(pendingFile.promise)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh PGN file list' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Choose another folder' }))
+
+    expect(await screen.findByRole('button', { name: 'Open new-folder.pgn' })).toBeTruthy()
+    await act(async () => {
+      pendingFile.resolve({ text: async () => '1. e4 e5 *', lastModified: 100, size: 10 } as File)
+      await pendingFile.promise
+    })
+
+    expect(screen.queryByRole('button', { name: 'Open old-folder.pgn' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Open new-folder.pgn' })).toBeTruthy()
+  })
+
+  it('keeps folder listing errors separate from permission recovery', async () => {
+    const folder = makeFolder([])
+    Object.defineProperty(folder, 'values', {
+      configurable: true,
+      value: async function* () { yield* []; throw new Error('Folder is temporarily unavailable.') },
+    })
+    render(<FolderLibraryHarness initialFolder={folder} />)
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Folder is temporarily unavailable.')
+    expect(screen.getByRole('button', { name: 'Refresh PGN file list' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Choose another folder' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Grant folder access' })).toBeNull()
   })
 
   it('renders the library inside the Import PGN dialog', () => {

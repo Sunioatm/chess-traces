@@ -23,7 +23,7 @@ npm run preview
 
 Choose **Import PGN** to paste a standard chess PGN or load a `.pgn` file. Paste a PGN exported from Chess.com or another chess platform.
 
-To browse a folder of saved games, choose **Connect Downloads folder** in the import dialog and grant read access. ChessTraces lists the folder's `.pgn` files and refreshes the list every three seconds while the dialog is open. The folder selection is kept for the current browser session; select it again after reloading the page. Browsers without directory-picker support can still import a single PGN or paste its text.
+To browse a folder of saved games, choose **Connect Downloads folder** in the import dialog and grant read access. ChessTraces lists the folder's `.pgn` files and refreshes the list every three seconds while the dialog is open. The folder stays selected while the page remains open; select it again after reloading the page. Browsers without directory-picker support can still import a single PGN or paste its text.
 
 Use the move list or navigation controls to select a position. Drag a piece or select its square and destination to try a legal move. ChessTraces stores each new line alongside the imported game. Select **Analyze full game** to review the original main line and build the evaluation graph.
 

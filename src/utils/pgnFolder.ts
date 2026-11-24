@@ -50,7 +50,14 @@ export async function listPgnFiles(folder: PgnDirectoryHandle): Promise<PgnFileE
     })
   }
 
-  return files.sort((a, b) => b.lastModified - a.lastModified || a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))
+  return files.sort((a, b) => {
+    const modifiedOrder = b.lastModified - a.lastModified
+    if (modifiedOrder !== 0) return modifiedOrder
+
+    const localeOrder = a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })
+    if (localeOrder !== 0) return localeOrder
+    return a.name < b.name ? -1 : a.name > b.name ? 1 : 0
+  })
 }
 
 export async function readPgnFile(handle: FileSystemFileHandle): Promise<string> {

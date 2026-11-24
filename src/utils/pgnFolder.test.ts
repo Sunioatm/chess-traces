@@ -43,6 +43,16 @@ describe('local PGN folder access', () => {
     expect(files.map((file) => file.lastModified)).toEqual([200, 200, 100])
   })
 
+  it('orders distinct names deterministically when locale comparison considers them equivalent', async () => {
+    const first = makeFileHandle('resume.pgn', 100)
+    const second = makeFileHandle('résumé.pgn', 100)
+    const forward = await listPgnFiles(makeDirectory([first, second]))
+    const reversed = await listPgnFiles(makeDirectory([second, first]))
+
+    expect(forward.map((file) => file.name)).toEqual(['resume.pgn', 'résumé.pgn'])
+    expect(reversed.map((file) => file.name)).toEqual(['resume.pgn', 'résumé.pgn'])
+  })
+
   it('returns an empty list when the folder has no PGNs', async () => {
     await expect(listPgnFiles(makeDirectory([makeFileHandle('notes.txt', 100)]))).resolves.toEqual([])
   })
