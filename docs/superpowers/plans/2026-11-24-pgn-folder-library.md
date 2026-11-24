@@ -119,5 +119,13 @@
 - [x] **Step 2: Keep listing state unknown until enumeration succeeds.** Permission loss clears the listing instead of storing a false empty list.
 - [x] **Step 3: Run focused tests, lint, and build**; confirm all pass without source warnings.
 - [x] **Step 4: Commit the final scan-state fix** with message `fix: distinguish folder access from empty listing`.
-- [ ] **Step 5: Run the full suite, production build, lint, and `git diff --check`; request a final read-only review.**
-- [ ] **Step 6: Record the review and verification results, commit the checklist, and confirm the working tree is clean.**
+- [x] **Step 5: Run the full suite, production build, lint, and `git diff --check`; request a final read-only review.** The final review found no issues.
+- [x] **Step 6: Record the review and verification results, commit the checklist, and confirm the working tree is clean.**
+
+### Final verification record
+
+- `npm test`: 9 test files passed, 43 tests passed.
+- `npm run build`: passed.
+- `npm run lint`: passed with no source warnings.
+- `git diff --check 2b32b6c..HEAD`: passed.
+- Final read-only review of `2b32b6c..b5a422f`: ready to merge, no findings.
