@@ -57,7 +57,16 @@ function FolderLibraryHarness({
 }) {
   const [folder, setFolder] = useState(initialFolder)
   const importVersionRef = useRef(importVersion)
-  return <PgnFolderLibrary folder={folder} onFolderChange={setFolder} onImport={onImport} importVersion={importVersion} importVersionRef={importVersionRef} />
+  return (
+    <PgnFolderLibrary
+      folder={folder}
+      onFolderChange={setFolder}
+      onImport={onImport}
+      actionVersionRef={importVersionRef}
+      actionVersion={importVersion}
+      refreshToken={importVersion}
+    />
+  )
 }
 
 function setDirectoryPicker(picker: ReturnType<typeof vi.fn>) {
@@ -75,8 +84,8 @@ describe('local PGN folder library', () => {
   it('explains folder listing is unavailable when the picker is unsupported', () => {
     render(<FolderLibraryHarness />)
 
-    expect(screen.getByText(/Folder listing isn't supported in this browser/i)).toBeTruthy()
-    expect(screen.getByRole('button', { name: /Connect Downloads folder/i })).toBeDisabled()
+    expect(screen.getByText(/Folder listing is not supported in this browser/i)).toBeTruthy()
+    expect(screen.getByRole('button', { name: /Connect local folder/i })).toBeDisabled()
   })
 
   it('connects a folder and renders its PGNs', async () => {
@@ -85,7 +94,7 @@ describe('local PGN folder library', () => {
     setDirectoryPicker(vi.fn().mockResolvedValue(folder))
     render(<FolderLibraryHarness />)
 
-    fireEvent.click(screen.getByRole('button', { name: /Connect Downloads folder/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Connect local folder/i }))
 
     expect(await screen.findByRole('button', { name: 'Open Italian-game.pgn' })).toBeTruthy()
     expect(screen.getByText('Folder: Downloads')).toBeTruthy()
@@ -103,7 +112,7 @@ describe('local PGN folder library', () => {
     ;(folder.queryPermission as ReturnType<typeof vi.fn>).mockReturnValueOnce(permission.promise)
     render(<FolderLibraryHarness initialFolder={folder} />)
 
-    expect(screen.getByRole('status')).toHaveTextContent('Checking read access to Downloads')
+    expect(screen.getByRole('status')).toHaveTextContent('Checking access to Downloads')
     expect(screen.queryByRole('button', { name: 'Grant folder access' })).toBeNull()
     await act(async () => {
       permission.resolve('prompt')
@@ -211,11 +220,13 @@ describe('local PGN folder library', () => {
     const onImport = vi.fn().mockReturnValue('That PGN could not be imported.')
     render(
       <StrictMode>
-        <PgnImportDialog
-          onClose={vi.fn()}
-          onImport={onImport}
+        <PgnFolderLibrary
           folder={makeFolder([file])}
           onFolderChange={vi.fn()}
+          onImport={onImport}
+          actionVersionRef={{ current: 0 }}
+          actionVersion={0}
+          refreshToken={0}
         />
       </StrictMode>,
     )
@@ -236,8 +247,9 @@ describe('local PGN folder library', () => {
         folder={folder}
         onFolderChange={vi.fn()}
         onImport={onImport}
-        importVersion={importVersion}
-        importVersionRef={importVersionRef}
+        actionVersionRef={importVersionRef}
+        actionVersion={importVersion}
+        refreshToken={importVersion}
       />,
     )
 
@@ -250,8 +262,9 @@ describe('local PGN folder library', () => {
         folder={folder}
         onFolderChange={vi.fn()}
         onImport={onImport}
-        importVersion={importVersion}
-        importVersionRef={importVersionRef}
+        actionVersionRef={importVersionRef}
+        actionVersion={importVersion}
+        refreshToken={importVersion}
       />,
     )
 
@@ -276,62 +289,85 @@ describe('local PGN folder library', () => {
     expect(onImport).not.toHaveBeenCalled()
   })
 
-  it('does not import a pending folder PGN after Cancel closes the import dialog', async () => {
-    const pendingFile = deferred<File>()
-    const file = makeFileHandle('slow.pgn')
+  it('does not import a selected PGN file after the dialog closes while reading', async () => {
+    const pendingContents = deferred<string>()
+    const file = { name: 'slow.pgn', text: () => pendingContents.promise } as File
     const onImport = vi.fn().mockReturnValue(null)
     const onClose = vi.fn()
     const { unmount } = render(
       <PgnImportDialog
         onClose={onClose}
         onImport={onImport}
-        folder={makeFolder([file])}
-        onFolderChange={vi.fn()}
+        onAddToQueue={vi.fn().mockResolvedValue(null)}
+        onBeginImportAttempt={vi.fn()}
+        onOpenQueued={vi.fn()}
+        onRemoveQueued={vi.fn()}
+        onSaveQueued={vi.fn()}
+        onConnectFolder={vi.fn()}
+        savingQueueIds={new Set()}
+        folderConnected={false}
+        queue={[]}
       />,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /Choose PGN file/ }))
+    fireEvent.change(screen.getByLabelText(/Choose a .pgn file/), { target: { files: [file] } })
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+    expect(onClose).toHaveBeenCalledOnce()
+    unmount()
+    await act(async () => {
+      pendingContents.resolve('1. e4 e5 *')
+      await pendingContents.promise
+    })
+
+    expect(onImport).not.toHaveBeenCalled()
+  })
+
+  it('keeps a newer queued PGN from being replaced by a slower folder read', async () => {
+    const pendingFile = deferred<File>()
+    const file = makeFileHandle('slow.pgn')
+    const folder = makeFolder([file])
+    const actionVersionRef = { current: 0 }
+    const onImport = vi.fn().mockReturnValue(null)
+    const onAddToQueue = vi.fn().mockResolvedValue(null)
+    render(
+      <>
+        <PgnFolderLibrary
+          folder={folder}
+          onFolderChange={vi.fn()}
+          onImport={onImport}
+          actionVersionRef={actionVersionRef}
+          actionVersion={0}
+          refreshToken={0}
+        />
+        <PgnImportDialog
+          onClose={vi.fn()}
+          onImport={onImport}
+          onAddToQueue={onAddToQueue}
+          onBeginImportAttempt={() => { actionVersionRef.current += 1 }}
+          onOpenQueued={vi.fn()}
+          onRemoveQueued={vi.fn()}
+          onSaveQueued={vi.fn()}
+          onConnectFolder={vi.fn()}
+          savingQueueIds={new Set()}
+          folderConnected={false}
+          queue={[]}
+        />
+      </>,
     )
     await screen.findByRole('button', { name: 'Open slow.pgn' })
     ;(file.getFile as ReturnType<typeof vi.fn>).mockReturnValueOnce(pendingFile.promise)
 
     fireEvent.click(screen.getByRole('button', { name: 'Open slow.pgn' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
-    expect(onClose).toHaveBeenCalledOnce()
-    unmount()
+    fireEvent.change(screen.getByLabelText('Paste one game in PGN format'), { target: { value: '1. d4 d5 *' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add to queue' }))
+    await waitFor(() => expect(onAddToQueue).toHaveBeenCalledWith('1. d4 d5 *'))
     await act(async () => {
       pendingFile.resolve({ text: async () => '1. e4 e5 *' } as File)
       await pendingFile.promise
     })
 
     expect(onImport).not.toHaveBeenCalled()
-  })
-
-  it('keeps a newer pasted PGN from being replaced by a slower folder read', async () => {
-    const pendingFile = deferred<File>()
-    const file = makeFileHandle('slow.pgn')
-    const onImport = vi.fn((pgn: string) => pgn === '1. d4 d5 *' ? 'That pasted PGN could not be imported.' : null)
-    render(
-      <PgnImportDialog
-        onClose={vi.fn()}
-        onImport={onImport}
-        folder={makeFolder([file])}
-        onFolderChange={vi.fn()}
-      />,
-    )
-    await screen.findByRole('button', { name: 'Open slow.pgn' })
-    ;(file.getFile as ReturnType<typeof vi.fn>).mockReturnValueOnce(pendingFile.promise)
-
-    fireEvent.click(screen.getByRole('button', { name: 'Open slow.pgn' }))
-    fireEvent.change(screen.getByLabelText('Paste your PGN'), { target: { value: '1. d4 d5 *' } })
-    fireEvent.click(screen.getByRole('button', { name: /Import game/i }))
-    await waitFor(() => expect(onImport).toHaveBeenCalledOnce())
-    expect(onImport).toHaveBeenCalledWith('1. d4 d5 *')
-    expect(await screen.findByRole('alert')).toHaveTextContent('That pasted PGN could not be imported.')
-    expect(screen.getByRole('button', { name: 'Open slow.pgn' })).toBeEnabled()
-    await act(async () => {
-      pendingFile.resolve({ text: async () => '1. e4 e5 *' } as File)
-      await pendingFile.promise
-    })
-
-    expect(onImport).toHaveBeenCalledOnce()
   })
 
   it('does not import a listed PGN after a newer manual import attempt starts', async () => {
@@ -346,8 +382,9 @@ describe('local PGN folder library', () => {
         folder={folder}
         onFolderChange={vi.fn()}
         onImport={onImport}
-        importVersion={importVersion}
-        importVersionRef={importVersionRef}
+        actionVersionRef={importVersionRef}
+        actionVersion={importVersion}
+        refreshToken={importVersion}
       />,
     )
     await screen.findByRole('button', { name: 'Open slow.pgn' })
@@ -361,8 +398,9 @@ describe('local PGN folder library', () => {
         folder={folder}
         onFolderChange={vi.fn()}
         onImport={onImport}
-        importVersion={importVersion}
-        importVersionRef={importVersionRef}
+        actionVersionRef={importVersionRef}
+        actionVersion={importVersion}
+        refreshToken={importVersion}
       />,
     )
     await act(async () => {
@@ -427,16 +465,26 @@ describe('local PGN folder library', () => {
     expect(screen.getByRole('button', { name: 'Refresh PGN file list' })).toBeTruthy()
   })
 
-  it('renders the library inside the Import PGN dialog', () => {
+  it('shows separate paste and file import modes with the current queue count', () => {
     render(
       <PgnImportDialog
         onClose={vi.fn()}
         onImport={vi.fn().mockReturnValue(null)}
-        folder={null}
-        onFolderChange={vi.fn()}
+        onAddToQueue={vi.fn().mockResolvedValue(null)}
+        onBeginImportAttempt={vi.fn()}
+        onOpenQueued={vi.fn()}
+        onRemoveQueued={vi.fn()}
+        onSaveQueued={vi.fn()}
+        onConnectFolder={vi.fn()}
+        savingQueueIds={new Set()}
+        folderConnected={false}
+        queue={[]}
       />,
     )
 
-    expect(screen.getByRole('heading', { name: 'PGN files on your PC' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /Paste PGN/ })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: /Choose PGN file/ })).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.getByRole('heading', { name: 'Pasted game queue' })).toBeTruthy()
+    expect(screen.getByLabelText('0 queued games')).toBeTruthy()
   })
 })

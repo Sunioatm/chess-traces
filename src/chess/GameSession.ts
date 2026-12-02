@@ -21,3 +21,19 @@ export function createGameSession(pgn: string): GameSession {
     currentNodeId: 'root',
   }
 }
+
+export function createNewGameSession(): GameSession {
+  const game = new Chess()
+  game.setHeader('Event', 'Self-play')
+  game.setHeader('White', 'White')
+  game.setHeader('Black', 'Black')
+  game.setHeader('Result', '*')
+  const tree = createMoveTree(game)
+
+  return {
+    pgn: game.pgn(),
+    headers: game.getHeaders(),
+    tree,
+    currentNodeId: tree.rootId,
+  }
+}

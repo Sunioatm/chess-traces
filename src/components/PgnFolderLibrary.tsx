@@ -12,8 +12,10 @@ interface PgnFolderLibraryProps {
   folder: PgnDirectoryHandle | null
   onFolderChange: (folder: PgnDirectoryHandle | null) => void
   onImport: (pgn: string) => string | null
-  importVersion: number
-  importVersionRef: { current: number }
+  onEditFile?: (file: PgnFileEntry, pgn: string) => void
+  actionVersionRef: { current: number }
+  actionVersion: number
+  refreshToken: number
 }
 
 type FolderPermission = 'checking' | 'granted' | 'missing' | 'error'
@@ -23,13 +25,21 @@ interface FolderValue<T> {
   value: T
 }
 
-export function PgnFolderLibrary({ folder, onFolderChange, onImport, importVersion, importVersionRef }: PgnFolderLibraryProps) {
+export function PgnFolderLibrary({
+  folder,
+  onFolderChange,
+  onImport,
+  onEditFile,
+  actionVersionRef,
+  actionVersion,
+  refreshToken,
+}: PgnFolderLibraryProps) {
   const [permission, setPermission] = useState<FolderValue<FolderPermission> | null>(null)
   const [listing, setListing] = useState<FolderValue<PgnFileEntry[]> | null>(null)
   const [scanningFolder, setScanningFolder] = useState<PgnDirectoryHandle | null>(null)
-  const [openingRequest, setOpeningRequest] = useState<{ name: string; version: number } | null>(null)
+  const [openingRequest, setOpeningRequest] = useState<{ name: string; requestId: number; actionVersion: number } | null>(null)
   const [folderError, setFolderError] = useState('')
-  const [importFailure, setImportFailure] = useState<{ message: string; version: number } | null>(null)
+  const [importFailure, setImportFailure] = useState<{ message: string; actionVersion: number } | null>(null)
   const pickerSupported = typeof window !== 'undefined' && 'showDirectoryPicker' in window
   const folderRef = useRef(folder)
   const permissionRef = useRef(permission)
@@ -126,6 +136,10 @@ export function PgnFolderLibrary({ folder, onFolderChange, onImport, importVersi
     }
   }, [folder, runScan])
 
+  useEffect(() => {
+    if (folder) void runScan(folder)
+  }, [folder, refreshToken, runScan])
+
   async function connectFolder() {
     setFolderError('')
     setImportFailure(null)
@@ -153,7 +167,7 @@ export function PgnFolderLibrary({ folder, onFolderChange, onImport, importVersi
       if (!mountedRef.current || folderRef.current !== folder) return
       if (result !== 'granted') {
         setPermission({ folder, value: 'missing' })
-        setFolderError('Folder access was not granted. You can choose another folder, paste a PGN, or choose one file above.')
+        setFolderError('Folder access was not granted. Choose another folder or open Import PGN to paste or choose a file.')
         return
       }
       setPermission({ folder, value: 'granted' })
@@ -168,28 +182,50 @@ export function PgnFolderLibrary({ folder, onFolderChange, onImport, importVersi
   async function openFile(file: PgnFileEntry) {
     if (!folder) return
     const requestId = ++fileReadSequenceRef.current
-    const importVersion = importVersionRef.current
+    const actionVersion = actionVersionRef.current
     const isCurrent = () => mountedRef.current
       && fileReadSequenceRef.current === requestId
       && folderRef.current === folder
-      && importVersionRef.current === importVersion
+      && actionVersionRef.current === actionVersion
 
-    setOpeningRequest({ name: file.name, version: importVersion })
+    setOpeningRequest({ name: file.name, requestId, actionVersion })
     setImportFailure(null)
     try {
       const pgn = await readPgnFile(file.handle)
       if (!isCurrent()) return
       const message = onImport(pgn)
-      if (message) setImportFailure({ message, version: importVersion })
+      if (message && mountedRef.current && fileReadSequenceRef.current === requestId) {
+        setImportFailure({ message, actionVersion })
+      }
     } catch (cause) {
       if (isCurrent()) {
         const message = cause instanceof Error ? cause.message : `Could not read ${file.name}.`
-        setImportFailure({ message, version: importVersion })
+        setImportFailure({ message, actionVersion })
       }
     } finally {
       if (mountedRef.current && fileReadSequenceRef.current === requestId && folderRef.current === folder) {
         setOpeningRequest(null)
       }
+    }
+  }
+
+  async function editFile(file: PgnFileEntry) {
+    if (!folder || !onEditFile) return
+    const targetFolder = folder
+    const requestId = ++fileReadSequenceRef.current
+    const actionVersion = actionVersionRef.current
+    const isCurrent = () => mountedRef.current
+      && fileReadSequenceRef.current === requestId
+      && folderRef.current === targetFolder
+      && actionVersionRef.current === actionVersion
+
+    setOpeningRequest(null)
+    setFolderError('')
+    try {
+      const pgn = await readPgnFile(file.handle)
+      if (isCurrent()) onEditFile(file, pgn)
+    } catch (cause) {
+      if (isCurrent()) setFolderError(cause instanceof Error ? cause.message : `Could not read ${file.name}.`)
     }
   }
 
@@ -199,15 +235,15 @@ export function PgnFolderLibrary({ folder, onFolderChange, onImport, importVersi
   const hasPermission = permissionStatus === 'granted'
   const visibleFiles = listing?.folder === folder ? listing.value : []
   const isScanning = scanningFolder === folder
-  const openingName = openingRequest?.version === importVersion ? openingRequest.name : null
-  const importError = importFailure?.version === importVersion ? importFailure.message : ''
+  const openingName = openingRequest?.actionVersion === actionVersion ? openingRequest.name : null
+  const importError = importFailure?.actionVersion === actionVersion ? importFailure.message : ''
 
   return (
-    <section className="pgn-folder-library" aria-labelledby="pgn-folder-library-title">
+    <section id="pgn-folder-library" className="pgn-folder-library" aria-labelledby="pgn-folder-library-title">
       <div className="pgn-folder-heading">
         <div>
           <p className="eyebrow">Local library</p>
-          <h3 id="pgn-folder-library-title">PGN files on your PC</h3>
+          <h2 id="pgn-folder-library-title">Your games</h2>
         </div>
         <div className="pgn-folder-actions">
           <button
@@ -216,7 +252,7 @@ export function PgnFolderLibrary({ folder, onFolderChange, onImport, importVersi
             onClick={() => void connectFolder()}
             disabled={!pickerSupported}
           >
-            {folder ? 'Choose another folder' : 'Connect Downloads folder'}
+            {folder ? 'Choose another folder' : 'Connect local folder'}
           </button>
           {folder && permissionStatus === 'missing' && (
             <button className="button button-quiet pgn-folder-connect" type="button" onClick={() => void requestFolderAccess()}>
@@ -228,12 +264,12 @@ export function PgnFolderLibrary({ folder, onFolderChange, onImport, importVersi
 
       {!pickerSupported && !folder ? (
         <p className="pgn-folder-note" role="status">
-          Folder listing isn&apos;t supported in this browser. You can still paste a PGN or choose a single file above.
+          Folder listing is not supported in this browser. Use Import PGN to paste a game or choose one file.
         </p>
       ) : (
         <>
           <div className="pgn-folder-status">
-            <span>{folder ? `Folder: ${folder.name}` : 'Choose Downloads or another folder to list saved games.'}</span>
+            <span>{folder ? `Folder: ${folder.name}` : 'Connect a local folder to list saved games.'}</span>
             {folder && (hasPermission || permissionStatus === 'error') && (
               <button className="text-button" type="button" onClick={() => void runScan(folder)} aria-label="Refresh PGN file list">
                 Refresh
@@ -243,9 +279,9 @@ export function PgnFolderLibrary({ folder, onFolderChange, onImport, importVersi
           {folderError && <p className="form-error pgn-folder-error" role="alert">{folderError}</p>}
           {importError && <p className="form-error pgn-folder-error" role="alert">{importError}</p>}
           {!folder ? (
-            <p className="pgn-folder-note">The folder is read-only. Its .pgn files refresh while this dialog is open.</p>
+            <p className="pgn-folder-note">Choose the folder where you keep PGN files. You can save pasted games there too.</p>
           ) : permissionStatus === 'checking' ? (
-            <p className="pgn-folder-note" role="status">Checking read access to {folder.name}…</p>
+            <p className="pgn-folder-note" role="status">Checking access to {folder.name}…</p>
           ) : permissionStatus === 'error' ? (
             <p className="pgn-folder-note" role="status">Could not check folder access. Refresh or choose another folder.</p>
           ) : permissionStatus === 'missing' ? (
@@ -259,37 +295,38 @@ export function PgnFolderLibrary({ folder, onFolderChange, onImport, importVersi
           ) : (
             <ul className="pgn-folder-list" aria-label="Local PGN files">
               {visibleFiles.map((file) => (
-                <li key={file.name}>
+                <li className="pgn-folder-row" key={file.name}>
                   <button
-                    className="pgn-folder-file"
+                    className="pgn-folder-open-button"
                     type="button"
                     onClick={() => void openFile(file)}
                     disabled={openingName !== null}
                     aria-label={`Open ${file.name}`}
-                  >
-                    <span className="pgn-folder-file-name">{file.name}</span>
-                    <span className="pgn-folder-file-meta">
-                      <time dateTime={new Date(file.lastModified).toISOString()}>{formatModified(file.lastModified)}</time>
-                      <span>{formatSize(file.size)}</span>
-                    </span>
-                  </button>
+                  />
+                  <span className="pgn-folder-file-name">{file.name}</span>
+                  {onEditFile && (
+                    <button className="icon-button pgn-folder-edit" type="button" onClick={() => void editFile(file)} aria-label={`Edit ${file.name}`}>
+                      <PencilIcon />
+                    </button>
+                  )}
+                  <time className="pgn-folder-file-meta" dateTime={new Date(file.lastModified).toISOString()}>
+                    {formatModified(file.lastModified)}
+                  </time>
                 </li>
               ))}
             </ul>
           )}
-          <p className="pgn-folder-note pgn-folder-update-note">New .pgn downloads appear here automatically.</p>
+          <p className="pgn-folder-note pgn-folder-update-note">New .pgn files added to this folder appear here automatically while ChessTraces is open.</p>
         </>
       )}
     </section>
   )
 }
 
-function formatModified(timestamp: number): string {
-  return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(timestamp)
+function PencilIcon() {
+  return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 6 4 4M4 20l4.5-1 10.2-10.2a2.1 2.1 0 0 0-3-3L5.5 16z" /></svg>
 }
 
-function formatSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+function formatModified(timestamp: number): string {
+  return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(timestamp)
 }

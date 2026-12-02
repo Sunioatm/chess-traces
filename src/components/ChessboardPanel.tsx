@@ -8,7 +8,7 @@ interface ChessboardPanelProps {
   fen: string
   lastMove: [string, string] | null
   currentPly: number
-  currentPathLength: number
+  currentLineLength: number
   orientation: 'white' | 'black'
   showLegalHints: boolean
   showBestMove: boolean
@@ -24,7 +24,7 @@ export function ChessboardPanel({
   fen,
   lastMove,
   currentPly,
-  currentPathLength,
+  currentLineLength,
   orientation,
   showLegalHints,
   showBestMove,
@@ -143,9 +143,9 @@ export function ChessboardPanel({
       <div className="board-controls" aria-label="Move navigation">
         <button type="button" className="control-button" disabled={currentPly === 0} onClick={() => onNavigate(0)} aria-label="Go to starting position"><FirstIcon /></button>
         <button type="button" className="control-button" disabled={currentPly === 0} onClick={() => onNavigate(Math.max(0, currentPly - 1))} aria-label="Previous move"><ChevronLeftIcon /></button>
-        <span className="move-counter">{currentPly} <span>/</span> {currentPathLength - 1}</span>
-        <button type="button" className="control-button" disabled={currentPly >= currentPathLength - 1} onClick={() => onNavigate(Math.min(currentPathLength - 1, currentPly + 1))} aria-label="Next move"><ChevronRightIcon /></button>
-        <button type="button" className="control-button" disabled={currentPly >= currentPathLength - 1} onClick={() => onNavigate(currentPathLength - 1)} aria-label="Go to end of line"><LastIcon /></button>
+        <span className="move-counter">{currentPly} <span>/</span> {currentLineLength - 1}</span>
+        <button type="button" className="control-button" disabled={currentPly >= currentLineLength - 1} onClick={() => onNavigate(Math.min(currentLineLength - 1, currentPly + 1))} aria-label="Next move"><ChevronRightIcon /></button>
+        <button type="button" className="control-button" disabled={currentPly >= currentLineLength - 1} onClick={() => onNavigate(currentLineLength - 1)} aria-label="Go to end of line"><LastIcon /></button>
       </div>
     </section>
   )

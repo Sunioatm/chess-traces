@@ -55,11 +55,26 @@ export function appendMove(tree: MoveTree, parentId: string, uci: string): MoveR
   const existing = parent.childrenIds
     .map((childId) => tree.nodes[childId])
     .find((child) => child.uci === uci)
-  if (existing) return { tree, nodeId: existing.id }
+  const hasMainlineChild = parent.childrenIds.some((childId) => tree.nodes[childId].isMainline)
+  if (existing) {
+    if (parent.isMainline && !hasMainlineChild && !existing.isMainline) {
+      return {
+        tree: {
+          ...tree,
+          nodes: {
+            ...tree.nodes,
+            [existing.id]: { ...existing, isMainline: true },
+          },
+        },
+        nodeId: existing.id,
+      }
+    }
+    return { tree, nodeId: existing.id }
+  }
 
   const nextPosition = new Chess(parent.fen)
   const move = nextPosition.move(uciToMove(uci))
-  const node = makeNode(move, parentId, parent.ply + 1, false)
+  const node = makeNode(move, parentId, parent.ply + 1, parent.isMainline && !hasMainlineChild)
 
   return {
     tree: {
@@ -87,6 +102,21 @@ export function getPath(tree: MoveTree, nodeId: string): MoveNode[] {
   }
 
   return path.reverse()
+}
+
+export function getNavigationLine(tree: MoveTree, nodeId: string): MoveNode[] {
+  const line = getPath(tree, nodeId)
+  let current = tree.nodes[nodeId]
+
+  while (current) {
+    const children = current.childrenIds.map((childId) => tree.nodes[childId])
+    const next = children.find((child) => child.isMainline) ?? children[0]
+    if (!next) break
+    line.push(next)
+    current = next
+  }
+
+  return line
 }
 
 export function getMainline(tree: MoveTree): MoveNode[] {

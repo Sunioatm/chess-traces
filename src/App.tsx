@@ -5,13 +5,17 @@ import { ChessboardPanel } from './components/ChessboardPanel'
 import { EvaluationGraph } from './components/EvaluationGraph'
 import { MoveHistory } from './components/MoveHistory'
 import { PgnImportDialog } from './components/PgnImportDialog'
-import { createGameSession, type GameSession } from './chess/GameSession'
-import { appendMove, getMainline, getPath } from './chess/MoveTree'
+import { PgnQueuePanel } from './components/PgnQueuePanel'
+import { PgnFolderLibrary } from './components/PgnFolderLibrary'
+import { PgnEditDialog, type PgnEditTarget } from './components/PgnEditDialog'
+import { createGameSession, createNewGameSession, type GameSession } from './chess/GameSession'
+import { appendMove, getMainline, getNavigationLine, getPath } from './chess/MoveTree'
 import { toSanVariation, type EngineAnalysis } from './engine/UciParser'
 import { StockfishService } from './engine/StockfishService'
 import { formatScore } from './engine/score'
 import { DEFAULT_SETTINGS, loadSavedState, saveSavedState, type ChessTracesSettings } from './utils/storage'
-import type { PgnDirectoryHandle } from './utils/pgnFolder'
+import { normalizePgnFilename, savePgnFile, updatePgnFile, type PgnDirectoryHandle, type PgnFileEntry } from './utils/pgnFolder'
+import { createPgnQueueEntry, getPgnDisplayTitle, type PgnQueueEntry } from './utils/pgnQueue'
 import './App.css'
 
 const SAMPLE_PGN = `[Event "Italian Game"]
@@ -40,6 +44,7 @@ function initialState(): { session: GameSession; settings: ChessTracesSettings }
 function App() {
   const [initial] = useState(initialState)
   const [session, setSession] = useState(initial.session)
+  const [sessionRevision, setSessionRevision] = useState(0)
   const [settings, setSettings] = useState(initial.settings)
   const [analyses, setAnalyses] = useState<AnalysisMap>({})
   const [classifications, setClassifications] = useState<Record<string, MoveClassification>>({})
@@ -47,16 +52,24 @@ function App() {
   const [engineError, setEngineError] = useState('')
   const [importOpen, setImportOpen] = useState(false)
   const [pgnFolder, setPgnFolder] = useState<PgnDirectoryHandle | null>(null)
+  const [pgnQueue, setPgnQueue] = useState<PgnQueueEntry[]>([])
+  const [pgnEditDraft, setPgnEditDraft] = useState<{ target: PgnEditTarget; pgn: string } | null>(null)
+  const [savingPgnQueueIds, setSavingPgnQueueIds] = useState<Set<string>>(() => new Set())
+  const [folderRefreshToken, setFolderRefreshToken] = useState(0)
+  const [pgnActionVersion, setPgnActionVersion] = useState(0)
   const [pendingPromotion, setPendingPromotion] = useState<{ from: string; to: string } | null>(null)
   const [isReviewing, setIsReviewing] = useState(false)
   const [reviewProgress, setReviewProgress] = useState({ complete: 0, total: 0 })
   const engineRef = useRef<StockfishService | null>(null)
   const reviewHandleRef = useRef<{ cancel: () => void } | null>(null)
   const reviewCancelledRef = useRef(false)
+  const pgnActionVersionRef = useRef(0)
+  const pgnQueueSaveInProgressRef = useRef(new Set<string>())
 
   const currentNode = session.tree.nodes[session.currentNodeId]
   const currentPath = getPath(session.tree, session.currentNodeId)
-  const currentPly = currentPath.length - 1
+  const navigationLine = getNavigationLine(session.tree, session.currentNodeId)
+  const currentPly = navigationLine.findIndex((node) => node.id === session.currentNodeId)
   const mainline = getMainline(session.tree)
   const currentAnalysis = analyses[currentNode.fen]
   const engineScore = currentAnalysis?.score ?? null
@@ -80,9 +93,9 @@ function App() {
   }, [cancelReview, isReviewing])
 
   const navigateByPly = useCallback((ply: number) => {
-    const node = currentPath[ply]
+    const node = navigationLine[ply]
     if (node) navigateTo(node.id)
-  }, [currentPath, navigateTo])
+  }, [navigateTo, navigationLine])
 
   useEffect(() => {
     let mounted = true
@@ -123,7 +136,7 @@ function App() {
       if (event.key === 'ArrowLeft' && currentPly > 0) {
         event.preventDefault()
         navigateByPly(currentPly - 1)
-      } else if (event.key === 'ArrowRight' && currentPly < currentPath.length - 1) {
+      } else if (event.key === 'ArrowRight' && currentPly < navigationLine.length - 1) {
         event.preventDefault()
         navigateByPly(currentPly + 1)
       }
@@ -131,7 +144,7 @@ function App() {
 
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [currentPly, currentPath, importOpen, navigateByPly, pendingPromotion])
+  }, [currentPly, importOpen, navigateByPly, navigationLine, pendingPromotion])
 
   useEffect(() => {
     if (engineStatus !== 'ready' || !settings.engineEnabled || isReviewing) return
@@ -142,7 +155,7 @@ function App() {
       setAnalyses((previous) => ({ ...previous, [analysis.fen]: analysis }))
     })
     return () => engine.cancel(jobId)
-  }, [currentNode.fen, engineStatus, isReviewing, settings.depth, settings.engineEnabled])
+  }, [currentNode.fen, engineStatus, isReviewing, sessionRevision, settings.depth, settings.engineEnabled])
 
   function playMove(from: string, to: string, promotion?: string): boolean {
     const position = new Chess(currentNode.fen)
@@ -167,18 +180,182 @@ function App() {
     return true
   }
 
+  function beginPgnAction() {
+    const nextVersion = pgnActionVersionRef.current + 1
+    pgnActionVersionRef.current = nextVersion
+    setPgnActionVersion(nextVersion)
+  }
+
   function importPgn(pgn: string): string | null {
+    beginPgnAction()
+    return loadPgn(pgn)
+  }
+
+  function importLibraryPgn(pgn: string): string | null {
+    return loadPgn(pgn)
+  }
+
+  function loadPgn(pgn: string): string | null {
     try {
       const next = createGameSession(pgn)
       if (isReviewing) cancelReview()
       setSession(next)
+      setSessionRevision((revision) => revision + 1)
       setAnalyses({})
       setClassifications({})
       setImportOpen(false)
+      scrollToPageSection('review-workspace')
       return null
     } catch (error) {
       return error instanceof Error ? `That PGN could not be imported. ${error.message}` : 'That PGN could not be imported.'
     }
+  }
+
+  async function addPgnToQueue(pgn: string): Promise<string | null> {
+    let next: GameSession
+    try {
+      next = createGameSession(pgn)
+    } catch (error) {
+      return error instanceof Error
+        ? `That PGN could not be added to the queue. ${error.message}`
+        : 'That PGN could not be added to the queue.'
+    }
+
+    setPgnQueue((queue) => [...queue, createPgnQueueEntry(pgn, next.headers, null, null)])
+    return null
+  }
+
+  async function saveQueuedPgn(id: string) {
+    const entry = pgnQueue.find((queuedPgn) => queuedPgn.id === id)
+    const targetFolder = pgnFolder
+    if (!entry || entry.savedFileName || !targetFolder || pgnQueueSaveInProgressRef.current.has(id)) return
+
+    pgnQueueSaveInProgressRef.current.add(id)
+    setSavingPgnQueueIds((ids) => new Set(ids).add(id))
+    setPgnQueue((queue) => queue.map((queuedPgn) => queuedPgn.id === id ? { ...queuedPgn, saveMessage: null } : queuedPgn))
+    try {
+      const savedFileName = await savePgnFile(targetFolder, entry.pgn, entry.title, entry.desiredFileName ?? undefined)
+      setPgnQueue((queue) => queue.map((queuedPgn) => queuedPgn.id === id
+        ? { ...queuedPgn, savedFileName, savedFolder: targetFolder, desiredFileName: null, saveMessage: null }
+        : queuedPgn))
+      setFolderRefreshToken((token) => token + 1)
+    } catch (cause) {
+      const saveMessage = cause instanceof Error
+        ? `Not saved to disk: ${cause.message}`
+        : 'Not saved to disk. Check write access to the connected folder.'
+      setPgnQueue((queue) => queue.map((queuedPgn) => queuedPgn.id === id ? { ...queuedPgn, saveMessage } : queuedPgn))
+    } finally {
+      pgnQueueSaveInProgressRef.current.delete(id)
+      setSavingPgnQueueIds((ids) => {
+        const nextIds = new Set(ids)
+        nextIds.delete(id)
+        return nextIds
+      })
+    }
+  }
+
+  function openQueuedPgn(entry: PgnQueueEntry) {
+    importPgn(entry.pgn)
+  }
+
+  function editQueuedPgn(entry: PgnQueueEntry) {
+    setPgnEditDraft({ target: { kind: 'queue', entry }, pgn: entry.pgn })
+  }
+
+  function editLocalPgn(file: PgnFileEntry, pgn: string) {
+    if (!pgnFolder) return
+    setPgnEditDraft({ target: { kind: 'file', folder: pgnFolder, file }, pgn })
+  }
+
+  async function savePgnEdit(target: PgnEditTarget, filename: string, pgn: string): Promise<string | null> {
+    let editedSession: GameSession
+    let normalizedFilename: string
+    try {
+      editedSession = createGameSession(pgn)
+      normalizedFilename = normalizePgnFilename(filename)
+    } catch (cause) {
+      return cause instanceof Error ? cause.message : 'Check the PGN and file name, then try again.'
+    }
+
+    const title = getPgnDisplayTitle(editedSession.headers)
+    if (target.kind === 'file') {
+      try {
+        const savedFileName = await updatePgnFile(target.folder, target.file.name, normalizedFilename, pgn)
+        setPgnQueue((queue) => queue.map((entry) => entry.savedFolder === target.folder && entry.savedFileName === target.file.name
+          ? { ...entry, pgn, title, savedFileName, desiredFileName: null, saveMessage: null }
+          : entry))
+        if (target.folder === pgnFolder) setFolderRefreshToken((token) => token + 1)
+        return null
+      } catch (cause) {
+        if (target.folder === pgnFolder) setFolderRefreshToken((token) => token + 1)
+        return cause instanceof Error ? cause.message : 'Could not update this PGN file.'
+      }
+    }
+
+    const entry = target.entry
+    if (entry.savedFileName) {
+      const savedFolder = entry.savedFolder ?? pgnFolder
+      if (!savedFolder) return 'Reconnect the folder containing this saved game, then try again.'
+      try {
+        const savedFileName = await updatePgnFile(savedFolder, entry.savedFileName, normalizedFilename, pgn)
+        setPgnQueue((queue) => queue.map((queuedPgn) => queuedPgn.id === entry.id
+          ? { ...queuedPgn, pgn, title, savedFileName, savedFolder, desiredFileName: null, saveMessage: null }
+          : queuedPgn))
+        if (savedFolder === pgnFolder) setFolderRefreshToken((token) => token + 1)
+        return null
+      } catch (cause) {
+        if (savedFolder === pgnFolder) setFolderRefreshToken((token) => token + 1)
+        return cause instanceof Error ? cause.message : 'Could not update the saved PGN file.'
+      }
+    }
+
+    setPgnQueue((queue) => queue.map((queuedPgn) => queuedPgn.id === entry.id
+      ? { ...queuedPgn, pgn, title, desiredFileName: normalizedFilename, saveMessage: null }
+      : queuedPgn))
+    return null
+  }
+
+  function removeQueuedPgn(id: string) {
+    setPgnQueue((queue) => queue.filter((entry) => entry.id !== id))
+  }
+
+  function focusLocalFolderLibrary() {
+    setImportOpen(false)
+    window.requestAnimationFrame(() => {
+      const library = document.getElementById('pgn-folder-library')
+      if (!library) return
+      library.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      const connectButton = library.querySelector<HTMLButtonElement>('.pgn-folder-connect:not(:disabled)')
+      connectButton?.focus({ preventScroll: true })
+    })
+  }
+
+  function showGameList() {
+    scrollToPageSection('pgn-queue-home')
+  }
+
+  function scrollToPageSection(id: string) {
+    window.requestAnimationFrame(() => {
+      const section = document.getElementById(id)
+      const behavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'
+      section?.scrollIntoView({ behavior, block: 'start' })
+      section?.focus({ preventScroll: true })
+    })
+  }
+
+  function openImportDialog() {
+    beginPgnAction()
+    setImportOpen(true)
+  }
+
+  function startNewGame() {
+    beginPgnAction()
+    if (isReviewing) cancelReview()
+    setSession(createNewGameSession())
+    setSessionRevision((revision) => revision + 1)
+    setAnalyses({})
+    setClassifications({})
+    setPendingPromotion(null)
   }
 
   function updateSetting<K extends keyof ChessTracesSettings>(key: K, value: ChessTracesSettings[K]) {
@@ -227,7 +404,6 @@ function App() {
     : ''
   const whiteName = session.headers.White || 'White'
   const blackName = session.headers.Black || 'Black'
-  const eventName = session.headers.Event && session.headers.Event !== '?' ? session.headers.Event : 'Game review'
   const result = session.headers.Result && session.headers.Result !== '*' ? session.headers.Result : 'In progress'
 
   return (
@@ -242,7 +418,10 @@ function App() {
             <span className="status-dot" />
             {engineStatus === 'ready' ? 'Stockfish ready' : engineStatus === 'error' ? 'Engine unavailable' : 'Starting local engine'}
           </span>
-          <button className="button button-import" type="button" onClick={() => setImportOpen(true)}>
+          <button className="button button-new-game" type="button" onClick={startNewGame}>
+            New Game
+          </button>
+          <button className="button button-import" type="button" onClick={openImportDialog}>
             <ImportIcon /> Import PGN
           </button>
         </div>
@@ -255,10 +434,33 @@ function App() {
             <h1>Find the move that changed the game.</h1>
             <p className="page-subtitle">Replay your game, check the ideas, and follow every line you want to explore.</p>
           </div>
-          <div className="game-title-card">
-            <span className="game-title-mark"><BoardIcon /></span>
-            <span><strong>{eventName}</strong><small>{session.headers.Date && session.headers.Date !== '????.??.??' ? session.headers.Date : 'Chess analysis'}</small></span>
-          </div>
+        </div>
+
+        <PgnQueuePanel
+          queue={pgnQueue}
+          savingQueueIds={savingPgnQueueIds}
+          folderConnected={pgnFolder !== null}
+          variant="home"
+          onOpen={openQueuedPgn}
+          onRemove={removeQueuedPgn}
+          onSave={(id) => void saveQueuedPgn(id)}
+          onConnectFolder={focusLocalFolderLibrary}
+          onRequestImport={openImportDialog}
+          onEdit={editQueuedPgn}
+        />
+
+        <PgnFolderLibrary
+          folder={pgnFolder}
+          onFolderChange={setPgnFolder}
+          onImport={importLibraryPgn}
+          actionVersionRef={pgnActionVersionRef}
+          actionVersion={pgnActionVersion}
+          refreshToken={folderRefreshToken}
+          onEditFile={editLocalPgn}
+        />
+
+        <div className="review-navigation" id="review-workspace" tabIndex={-1}>
+          <button className="button button-quiet" type="button" onClick={showGameList}>Back to games</button>
         </div>
 
         <div className="review-layout">
@@ -267,7 +469,7 @@ function App() {
               fen={currentNode.fen}
               lastMove={lastMove}
               currentPly={currentPly}
-              currentPathLength={currentPath.length}
+              currentLineLength={navigationLine.length}
               orientation={settings.boardOrientation}
               showLegalHints={settings.showLegalHints}
               showBestMove={settings.showBestMove}
@@ -379,8 +581,24 @@ function App() {
         <PgnImportDialog
           onClose={() => setImportOpen(false)}
           onImport={importPgn}
-          folder={pgnFolder}
-          onFolderChange={setPgnFolder}
+          onAddToQueue={addPgnToQueue}
+          onBeginImportAttempt={beginPgnAction}
+          onOpenQueued={openQueuedPgn}
+          onRemoveQueued={removeQueuedPgn}
+          onSaveQueued={(id) => void saveQueuedPgn(id)}
+          onConnectFolder={focusLocalFolderLibrary}
+          onEditQueued={editQueuedPgn}
+          savingQueueIds={savingPgnQueueIds}
+          folderConnected={pgnFolder !== null}
+          queue={pgnQueue}
+        />
+      )}
+      {pgnEditDraft && (
+        <PgnEditDialog
+          target={pgnEditDraft.target}
+          pgn={pgnEditDraft.pgn}
+          onClose={() => setPgnEditDraft(null)}
+          onSave={savePgnEdit}
         />
       )}
       {pendingPromotion && (
@@ -447,7 +665,6 @@ function BrandMark() {
   return <svg className="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><rect x="2" y="2" width="13" height="13" rx="2" /><rect x="17" y="2" width="13" height="13" rx="2" className="mark-muted" /><rect x="2" y="17" width="13" height="13" rx="2" className="mark-muted" /><path d="M19 19h9v9h-9z" rx="2" /><path d="m20 25 2.4-2.4 1.8 1.8 2.2-2.2" className="mark-path" /></svg>
 }
 function ImportIcon() { return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3m0 0L8 7m4-4 4 4M5 13v6h14v-6" /></svg> }
-function BoardIcon() { return <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M12 3v18M3 12h18M3 7.5h18M3 16.5h18M7.5 3v18M16.5 3v18" /></svg> }
 function EngineIcon() { return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4h6l1 3 3 2v7l-3 2-1 3H9l-1-3-3-2V9l3-2z" /><path d="M9 12h6m-3-3v6" /></svg> }
 function ArrowIcon() { return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6" /></svg> }
 function AnalyzeIcon() { return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19V5m0 14h16M7 15l4-4 3 2 5-7" /></svg> }

@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react'
 import type { MoveClassification } from '../analysis/MoveClassifier'
 import type { MoveNode, MoveTree } from '../chess/MoveTree'
 import { buildMoveRows } from './moveHistoryModel'
@@ -26,6 +27,26 @@ export function MoveHistory({
   onNavigate,
 }: MoveHistoryProps) {
   const rows = buildMoveRows(mainline)
+  const movesScrollRef = useRef<HTMLDivElement>(null)
+  const activeMoveRowRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    const movesScroll = movesScrollRef.current
+    const activeRow = activeMoveRowRef.current
+    if (!movesScroll) return
+
+    if (activeRow) {
+      const rowBounds = activeRow.getBoundingClientRect()
+      const scrollBounds = movesScroll.getBoundingClientRect()
+      if (rowBounds.top < scrollBounds.top) {
+        movesScroll.scrollTop -= scrollBounds.top - rowBounds.top
+      } else if (rowBounds.bottom > scrollBounds.bottom) {
+        movesScroll.scrollTop += rowBounds.bottom - scrollBounds.bottom
+      }
+    } else if (currentNodeId === tree.rootId) {
+      movesScroll.scrollTop = 0
+    }
+  }, [currentNodeId, mainline.length, tree.rootId])
 
   const branchPoint = currentPath.find((node) => {
     const originalNext = node.childrenIds.map((id) => tree.nodes[id]).find((child) => child.isMainline)
@@ -57,11 +78,15 @@ export function MoveHistory({
         </div>
         <span className="move-total">{mainline.length - 1} plies</span>
       </div>
-      <div className="moves-scroll" aria-label="Game moves">
+      <div className="moves-scroll" ref={movesScrollRef} aria-label="Game moves">
         {rows.length === 0 ? (
-          <p className="empty-moves">Import a PGN to review a game.</p>
+          <p className="empty-moves">Play a move on the board, or import a PGN to review a game.</p>
         ) : rows.map(({ number, white, black }, rowIndex) => (
-          <div className="move-row" key={white?.id ?? black?.id ?? rowIndex}>
+          <div
+            className="move-row"
+            key={white?.id ?? black?.id ?? rowIndex}
+            ref={white?.id === currentNodeId || black?.id === currentNodeId ? activeMoveRowRef : undefined}
+          >
             <span className="move-number">{number}{black && !white ? '…' : '.'}</span>
             {white ? <MoveButton node={white} active={currentNodeId === white.id} classification={classifications[white.id]} onNavigate={onNavigate} /> : <span />}
             {black ? <MoveButton node={black} active={currentNodeId === black.id} classification={classifications[black.id]} onNavigate={onNavigate} /> : <span />}
